@@ -975,21 +975,33 @@ constexpr uint32_t RELEASE_MS = 40, TAP_GAP_MS = 150;
 uint32_t releasedAt = 0, lastTapMs = 0;
 
 // Is a finger down, and what does the panel read? Raw ADC values, before any
-// mapping to the screen.
+// mapping to the screen. Three answers: no touch, a steady reading, or a
+// finger that is down but read badly (pressing in or lifting off) -- that
+// one still holds the press but must not move it.
+enum RawSt : uint8_t { RAW_NONE = 0, RAW_GOOD = 1, RAW_SHAKY = 2 };
+
 #if defined(ZS_TOUCH_SHARED_BUS)
-// Through TFT_eSPI's raw calls on the display's own bus. getTouchRaw() always
-// succeeds, so pressure is the "finger down" test.
-bool rawTouch(uint16_t& a, uint16_t& b) {
-    if (T->getTouchRawZ() < ZS_TOUCH_ZMIN) return false;
+// Through TFT_eSPI's raw calls on the display's own bus. getTouchRaw() is a
+// single unfiltered sample taken after the pressure check, so a lifting
+// finger can read anywhere. Two samples that agree, with pressure still up
+// after them, is a reading to trust -- TFT_eSPI's validTouch() test.
+constexpr int RAW_JITTER = 40;          // raw units, about 3-4 px
+RawSt rawTouch(uint16_t& a, uint16_t& b) {
+    if (T->getTouchRawZ() < ZS_TOUCH_ZMIN) return RAW_NONE;
+    uint16_t a2, b2;
     T->getTouchRaw(&a, &b);
-    return true;
+    T->getTouchRaw(&a2, &b2);
+    if (abs((int)a - (int)a2) > RAW_JITTER || abs((int)b - (int)b2) > RAW_JITTER) return RAW_SHAKY;
+    if (T->getTouchRawZ() < ZS_TOUCH_ZMIN) return RAW_SHAKY;
+    a = (uint16_t)((a + a2) / 2); b = (uint16_t)((b + b2) / 2);
+    return RAW_GOOD;
 }
 #else
-bool rawTouch(uint16_t& a, uint16_t& b) {
-    if (!ts.touched()) return false;
+RawSt rawTouch(uint16_t& a, uint16_t& b) {     // the library filters already
+    if (!ts.touched()) return RAW_NONE;
     TS_Point p = ts.getPoint();
     a = (uint16_t)p.x; b = (uint16_t)p.y;
-    return true;
+    return RAW_GOOD;
 }
 #endif
 
@@ -1009,12 +1021,13 @@ void defaultFit() {
     memcpy(fit, f, sizeof fit);
 }
 
-bool touchNow(int& x, int& y) {
+RawSt touchNow(int& x, int& y) {
     uint16_t a, b;
-    if (!rawTouch(a, b)) return false;
+    RawSt st = rawTouch(a, b);
+    if (st == RAW_NONE) return st;
     x = constrain((int)lroundf(fit[0] * a + fit[1] * b + fit[2]), 0, 319);
     y = constrain((int)lroundf(fit[3] * a + fit[4] * b + fit[5]), 0, 239);
-    return true;
+    return st;
 }
 
 // ---------------------------------------------------------------- calibration
@@ -1074,7 +1087,12 @@ bool calibrate() {
             while (!rawTouch(a, b)) { delay(5); if (millis() - t0 > CAL_WAIT_MS) return false; }
             delay(30);                                  // let the contact settle
             uint32_t sa = 0, sb = 0; int n = 0;
-            while (n < 16 && rawTouch(a, b)) { sa += a; sb += b; n++; delay(8); }
+            for (int k = 0; n < 16 && k < 64; k++) {   // steady samples only
+                RawSt st = rawTouch(a, b);
+                if (st == RAW_NONE) break;
+                if (st == RAW_GOOD) { sa += a; sb += b; n++; }
+                delay(8);
+            }
             if (n < 4) { i--; continue; }               // a brush, not a press
             A[i] = (float)sa / n; B[i] = (float)sb / n;
             drawCross(CAL_X[i], CAL_Y[i], BG);
@@ -1114,19 +1132,36 @@ bool calibrate() {
 // One that stays put is a tap, delivered on release at the point it began --
 // so a scroll never also opens whatever row it started on.
 enum TouchEv : uint8_t { EV_NONE, EV_TAP, EV_SCROLL };
-constexpr int DRAG_START = 12;
+// A press turns into a drag only after two readings in a row sit more than
+// DRAG_START px from where it settled: one bad reading (a finger rolling or
+// lifting) used to make a tap a "drag" that did nothing -- the ignored taps.
+// The press point is the last steady reading in its first SETTLE_MS, not the
+// first one, which is often taken while the finger is still pressing in.
+constexpr int DRAG_START = 14;
+constexpr uint32_t SETTLE_MS = 50;
 bool touchDragging = false;
 int  pressX = 0, pressY = 0, dragLastY = 0, dragAcc = 0;
+uint32_t pressAt = 0;
+bool pressGood = false;                // a steady reading has set the point
+bool shakyOnly = false;                // only shaky readings so far: a fallback point
+int  farN = 0;
+bool swallowed = false;                // the rest of this press does nothing
+
+bool scrollable(Screen s) { return s == S_LIST || s == S_SIGNAL || s == S_LOG || s == S_IGNORED; }
 
 TouchEv readTouch(int& x, int& y, int& rows) {
     uint32_t now = millis();
-    int px, py;
-    if (!touchNow(px, py)) {
+    int px = 0, py = 0;
+    RawSt st = touchNow(px, py);
+    if (st == RAW_NONE) {
         if (wasTouched) {
             if (!releasedAt) releasedAt = now;
             else if (now - releasedAt >= RELEASE_MS) {
-                wasTouched = false; releasedAt = 0; lastTapMs = now;
-                if (!touchDragging) { x = pressX; y = pressY; return EV_TAP; }
+                wasTouched = false; releasedAt = 0; lastTapMs = now; swallowed = false;
+                if (!touchDragging && (pressGood || shakyOnly)) {
+                    shakyOnly = false; x = pressX; y = pressY; return EV_TAP;
+                }
+                shakyOnly = false;
             }
         }
         return EV_NONE;
@@ -1135,11 +1170,26 @@ TouchEv readTouch(int& x, int& y, int& rows) {
     if (!wasTouched) {                                  // a new press
         if (now - lastTapMs < TAP_GAP_MS) return EV_NONE;
         wasTouched = true; touchDragging = false;
-        pressX = px; pressY = py; dragLastY = py; dragAcc = 0;
+        pressAt = now; pressGood = false; shakyOnly = false; farN = 0; dragAcc = 0;
+    }
+    if (swallowed) return EV_NONE;
+    if (st != RAW_GOOD) {
+        // Shaky: holds the press, moves nothing. Only a press that has had no
+        // steady reading at all (a quick light tap) takes it as its point.
+        if (!pressGood) { pressX = px; pressY = py; dragLastY = py; shakyOnly = true; }
         return EV_NONE;
     }
-    if (!touchDragging && abs(py - pressY) > DRAG_START) { touchDragging = true; dragLastY = pressY; }
-    if (!touchDragging) return EV_NONE;
+    if (!pressGood || shakyOnly || now - pressAt < SETTLE_MS) {
+        shakyOnly = false;
+        pressX = px; pressY = py; dragLastY = py; pressGood = true;
+        return EV_NONE;
+    }
+    if (!scrollable(cur)) return EV_NONE;               // nothing to scroll: always a tap
+    if (!touchDragging) {
+        if (abs(py - pressY) <= DRAG_START) { farN = 0; return EV_NONE; }
+        if (++farN < 2) return EV_NONE;
+        touchDragging = true; dragLastY = pressY;
+    }
     dragAcc += py - dragLastY; dragLastY = py;
     int r = dragAcc / ROW_H;
     if (!r) return EV_NONE;
@@ -1150,7 +1200,7 @@ TouchEv readTouch(int& x, int& y, int& rows) {
 
 // Swallows the rest of a press that was used for something else (the
 // calibration taps, a wake from sleep): its release is not a tap.
-void swallowPress() { wasTouched = true; touchDragging = true; releasedAt = 0; }
+void swallowPress() { wasTouched = true; touchDragging = true; swallowed = true; releasedAt = 0; }
 
 void onScroll(int rows) {
     switch (cur) {

@@ -159,6 +159,19 @@ int main(int argc, char** argv) {
     drag(160, 80, 200);           // and back to the top
     step(100);
 
+    // A real resistive press: the first reading is taken while still pressing
+    // in (30 px off), and one wild reading lands mid-press. It must still be a
+    // tap on the row under the finger, not a "drag" that does nothing.
+    step(200);
+    at(160, 62 + 14 + 30); SimTouch::down = true; step(5);
+    at(160, 62 + 14); step(20); step(20); step(20);
+    at(160, 200); step(10);
+    at(160, 62 + 14); step(20);
+    SimTouch::down = false; step(); step();
+    step(600);
+    shot("02c_noisy_tap_opens_row");
+    tap(40, 11); step(600);       // Home
+
     tap(120, 225);                // Signal tab
     for (int i = 0; i < 20; i++) step(100);
     shot("03_signal");
