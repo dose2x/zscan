@@ -1,0 +1,7 @@
+# PlatformIO build output and IDE files
+.pio/
+.vscode/
+
+# PC sim: built binary and rendered screenshots
+sim/zsim.exe
+sim/out/
