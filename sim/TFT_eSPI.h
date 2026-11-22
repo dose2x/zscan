@@ -641,6 +641,13 @@ public:
         if (!_parent || !_created) return;
         for (int32_t j = 0; j < _h; j++) _parent->copySpan(x, y + j, &_buf[(size_t)j * _w], _w);
     }
+    // Part of the sprite (sx, sy, sw, sh) to (x, y), as the real library's.
+    bool pushSprite(int32_t x, int32_t y, int32_t sx, int32_t sy, int32_t sw, int32_t sh) {
+        if (!_parent || !_created) return false;
+        if (sx < 0 || sy < 0 || sx + sw > _w || sy + sh > _h) return false;
+        for (int32_t j = 0; j < sh; j++) _parent->copySpan(x, y + j, &_buf[(size_t)(sy + j) * _w + sx], sw);
+        return true;
+    }
 
     // Viewport support: main.cpp's CYD35 two-pass half-height render
     // path calls this to redirect drawing into the top/bottom half of a

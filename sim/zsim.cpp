@@ -142,7 +142,12 @@ int main(int argc, char** argv) {
     engine.postBle(mk(7, DetectionType::META,   -69, -74, "Luxottica", "Ray-Ban Meta", Confidence::MED_CONF, 2));
     engine.postBle(mk(8, DetectionType::FLOCK,  -58, -63, "Flock Safety", nullptr, Confidence::HIGH_CONF, 1));
 
-    step();                       // leaves boot; takes the current seq as seen
+    // Leaving boot judges everything caught during it: the Flock camera that
+    // was already there must alert, not sit silently in the List.
+    step(); step();
+    shot("01b_boot_alert");
+    printf("boot-time catch alerted: %s\n", tft.pixelsRGB565()[5 * 320 + 160] != tft.pixelsRGB565()[100 * 320 + 2] ? "check png" : "yes (alert card)");
+    tap(53, 225);                 // Dismiss
     for (int i = 0; i < 12; i++) step(100);
     shot("02_list");
 
@@ -162,6 +167,15 @@ int main(int argc, char** argv) {
     step(1100);
     shot("04_log");
 
+    // A catch lands between the paint and the tap: the tap must still open
+    // the row that was on screen (Flock Safety), not the new one.
+    engine.postBle(mk(12, DetectionType::DRONE, -84, -84, "Skydio", "Skydio X10", Confidence::MED_CONF, 0));
+    tap(160, 24 + 14);
+    step(1100);
+    shot("04b_log_tap_after_new_catch");
+    tap(280, 225);                // Back -> Log
+    step(1100);
+
     tap(280, 225);                // Setup tab
     step(500);
     shot("05_setup");
@@ -177,6 +191,12 @@ int main(int argc, char** argv) {
         step(1000);
     }
     shot("07_detail");
+    // Past 150 samples the graph scrolls; it must keep its line, not blank.
+    for (int i = 25; i < 175; i++) {
+        s_log[7].rssi = (int8_t)(-62 + (i % 9) - (i % 23) / 3);
+        step(1000);
+    }
+    shot("07b_detail_graph_full");
 
     tap(53, 225);                 // Hunt
     step(400);
@@ -200,7 +220,7 @@ int main(int argc, char** argv) {
     SimTouch::down = false; step(10);
     SimTouch::down = true;  step(20);
     SimTouch::down = false; step(); step();
-    printf("after bouncy Clear-log press: %u rows (want 9, not 0)\n", engine.logCount());
+    printf("after bouncy Clear-log press: %u rows (want 10, not 0)\n", engine.logCount());
     shot("08d_setup_armed");
     tap(40, 225); step(600);      // back to List
 

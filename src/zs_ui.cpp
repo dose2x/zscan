@@ -582,16 +582,21 @@ void paintSignal(bool full) {
 
 // ================================================================ LOG
 constexpr int LOG_Y = 24, LOG_ROWS = 6;
+// MACs as painted, like listMac: the log is newest-first, so one new catch
+// moves every index down a row between a paint and the tap that follows.
+uint8_t logMac[LOG_ROWS][6]; int logN = 0;
 
 void paintLog(bool full) {
     int total = E->logCount();
     logOff = clampOff(logOff, total, LOG_ROWS);
+    logN = 0;
     for (int r = 0; r < LOG_ROWS; r++) {
         int i = logOff + r;
         int y = LOG_Y + r * ROW_H, oy;
         TFT_eSPI& g = rowTarget(oy, y);
         const Detection* d = i < E->logCount() ? E->logAt(i) : nullptr;
         if (d) {
+            memcpy(logMac[r], d->mac, 6); logN = r + 1;
             drawTag(g, 8, oy + 6, d->type);
             char nm[40]; clipTo(g, labelOf(*d), nm, sizeof nm, 180, 2);
             g.setTextDatum(ML_DATUM); g.setTextColor(d->active ? TXT : DIM, BG);
@@ -705,9 +710,42 @@ void histSample() {
 bool detailHad = false;
 int  detailGraphN = -1;                // samples already on the graph
 
+// The graph box (border included) and its inside, 44 rows tall.
+constexpr int GX = 10, GY = 134, GW = 300, GH = 46;
+constexpr int GIN_Y = GY + 1, GIN_H = GH - 2;
+
+// Segments `from`..histN-1 onto `g`, whose row 0 is screen row `top`. Points
+// stay inside the box so the border is never drawn over.
+void graphLines(TFT_eSPI& g, int top, int from, uint16_t col) {
+    auto px = [](int i) { return GX + 1 + i * (GW - 3) / (HIST - 1); };
+    auto py = [](int8_t v) { return GIN_Y + GIN_H - 1 - (int)(pctOf(v) * (GIN_H - 1)); };
+    for (int i = from < 1 ? 1 : from; i < histN; i++)
+        g.drawLine(px(i - 1), py(hist[i - 1]) - top, px(i), py(hist[i]) - top, col);
+}
+
+// The whole inside at once. Through the row sprite in two bands (28 + 16
+// rows), each pushed whole, so the panel never shows the box empty: a scroll
+// once the history is full changes every segment, and clear-then-draw there
+// was a blink every second.
+void graphFull(uint16_t col) {
+    if (!rowSpr) {
+        T->fillRect(GX + 1, GIN_Y, GW - 2, GIN_H, BG);
+        graphLines(*T, 0, 1, col);
+        return;
+    }
+    for (int top = GIN_Y; top < GIN_Y + GIN_H; top += ROW_H) {
+        int h = GIN_Y + GIN_H - top; if (h > ROW_H) h = ROW_H;
+        rowSpr->fillSprite(BG);
+        rowSpr->drawFastVLine(GX, 0, ROW_H, LINE);             // the border's sides,
+        rowSpr->drawFastVLine(GX + GW - 1, 0, ROW_H, LINE);    // which this row covers
+        graphLines(*rowSpr, top, 1, col);
+        rowSpr->pushSprite(0, top, 0, 0, 320, h);
+    }
+}
+
 void paintDetail(bool full) {
     const Detection* d = findByMac(selMac);
-    const int gx = 10, gy = 134, gw = 300, gh = 46;
+    const int gx = GX, gy = GY, gw = GW, gh = GH;
     if (full || (d != nullptr) != detailHad) {
         detailHad = d != nullptr;
         detailGraphN = -1;
@@ -744,21 +782,19 @@ void paintDetail(bool full) {
     snprintf(line, sizeof line, "%d dBm  ch %u", d->rssi, d->channel);
     drawPadded(line, 110, 110, TL_DATUM, 2, TXT, 205);
 
-    // Graph: add only the new segment; redraw the inside only once the
-    // history is full and starts scrolling.
+    // Graph: add just the new segment while it grows; once the history is
+    // full every sample shifts left, so the whole inside is repainted -- in
+    // one go per band (graphFull), and only when a sample was added.
     uint16_t col = groupOf(d->type).bar;
-    int from = 1;
-    if (detailGraphN < 0 || histN < detailGraphN || histN >= HIST) {
-        T->fillRect(gx + 1, gy + 1, gw - 2, gh - 2, BG);
+    static uint32_t graphAt = 0;           // lastHist at the last full repaint
+    if (detailGraphN < 0 || histN < detailGraphN) {
+        graphFull(col);
+    } else if (histN >= HIST) {
+        if (lastHist != graphAt) graphFull(col);
     } else {
-        from = detailGraphN > 1 ? detailGraphN : 1;
+        graphLines(*T, 0, detailGraphN, col);
     }
-    for (int i = from; i < histN; i++) {
-        int x0 = gx + (i - 1) * gw / HIST, x1 = gx + i * gw / HIST;
-        int y0 = gy + gh - 1 - (int)(pctOf(hist[i - 1]) * (gh - 2));
-        int y1 = gy + gh - 1 - (int)(pctOf(hist[i]) * (gh - 2));
-        T->drawLine(x0, y0, x1, y1, col);
-    }
+    graphAt = lastHist;
     detailGraphN = histN;
 }
 
@@ -878,6 +914,7 @@ void go(Screen s) {
     if (s == S_LIST || s == S_SIGNAL || s == S_LOG || s == S_SETUP) lastTab = s;
     cur = s; needFull = true;
     ignoreArmedUntil = 0; ignClearArmedUntil = 0;   // a confirm never carries across screens
+    clearArmedUntil = 0;
 }
 
 void openDevice(const uint8_t* mac, Screen s) {
@@ -998,7 +1035,12 @@ void calScreen(const char* line2) {
     T->setTextColor(TXT, BG); T->drawString("Touch calibration", 160, 96, 2);
     T->setTextColor(DIM, BG); T->drawString(line2, 160, 118, 2);
     T->setTextColor(FAINT, BG); T->drawString("Use a fingertip or stylus, press firmly.", 160, 140, 1);
+    T->drawString("Scanning is paused until this is done.", 160, 154, 1);
 }
+
+// Calibration holds the main loop, and with it the engine: no scanning and
+// no alerts. A cross left untouched this long gives up and goes back.
+constexpr uint32_t CAL_WAIT_MS = 20000;
 
 void waitRelease() {
     uint16_t a, b; uint32_t freeSince = millis();
@@ -1029,7 +1071,7 @@ bool calibrate() {
             drawCross(CAL_X[i], CAL_Y[i], TEAL);
             waitRelease();
             uint16_t a, b; uint32_t t0 = millis();
-            while (!rawTouch(a, b)) { delay(5); if (millis() - t0 > 60000) return false; }
+            while (!rawTouch(a, b)) { delay(5); if (millis() - t0 > CAL_WAIT_MS) return false; }
             delay(30);                                  // let the contact settle
             uint32_t sa = 0, sb = 0; int n = 0;
             while (n < 16 && rawTouch(a, b)) { sa += a; sb += b; n++; delay(8); }
@@ -1207,8 +1249,7 @@ void onTap(int x, int y) {
                 break;
             }
             int r = (y - LOG_Y) / ROW_H;
-            int i = logOff + r;
-            if (r >= 0 && r < LOG_ROWS && i < E->logCount()) openDevice(E->logAt(i)->mac, S_DETAIL);
+            if (y >= LOG_Y && r >= 0 && r < logN) openDevice(logMac[r], S_DETAIL);
             break;
         }
         case S_SETUP: {
@@ -1387,7 +1428,12 @@ void loop() {
         if (!fitSaved || rawTouch(a, b)) calibrate();
 #endif
         (void)a; (void)b;
-        go(S_LIST); alertSeq = E->latestSeq(); alertScanMs = millis(); lastTouchMs = millis();
+        go(S_LIST); lastTouchMs = millis();
+        // Judge everything caught while the boot screen (and any calibration)
+        // was up: a device already beside you at power-on is the first thing
+        // worth knowing. A seq that differs forces this pass's check, and
+        // scan time 0 lets every row since the engine started count as new.
+        alertSeq = E->latestSeq() - 1; alertScanMs = 0;
         swallowPress();                                 // the calibration press is not a tap
         now = millis();
     }
@@ -1405,7 +1451,7 @@ void loop() {
             bool ha = highRisk(a->type), hb = highRisk(b->type);
             return ha != hb ? ha : a->rssi > b->rssi;
         };
-        if (lat && shouldAlert(*lat)) best = lat;
+        if (lat && !lat->restored && shouldAlert(*lat)) best = lat;
         for (uint8_t i = 0; i < E->logCount(); i++) {
             const Detection* d = E->logAt(i);
             if (!d || !d->active || d->restored) continue;
