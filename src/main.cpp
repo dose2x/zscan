@@ -36,11 +36,11 @@ void setup() {
     ZUI::begin(tft, engine);
 
     // ~5 s in all (3x the first cut), so the name and credit can be read.
-    bootFor(2100, "starting WiFi", 0.0f, 0.35f);
+    bootFor(ZS_BOOT_MS_WIFI, "starting WiFi", 0.0f, 0.35f);
     ZUI::bootFrame("starting WiFi and Bluetooth", 0.4f);
     if (!engine.init()) Serial.println("engine init reported a problem");
-    bootFor(1500, "starting Bluetooth", 0.4f, 0.8f);
-    bootFor(1500, "ready", 0.8f, 1.0f);
+    bootFor(ZS_BOOT_MS_BT, "starting Bluetooth", 0.4f, 0.8f);
+    bootFor(ZS_BOOT_MS_READY, "ready", 0.8f, 1.0f);
 }
 
 void loop() {

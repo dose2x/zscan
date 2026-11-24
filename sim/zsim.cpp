@@ -276,5 +276,18 @@ int main(int argc, char** argv) {
     tap(160, 62 + 14); step(600);
     tap(40, 11); step(600);
     shot("17_home_from_hunt");
+
+    // On a tab the logo replays the boot screen, then hands back the tab.
+    tap(40, 11);
+    for (int i = 0; i < 50; i++) step(50);        // 2.5 s in
+    shot("18_logo_replay");
+    for (int i = 0; i < 60; i++) step(50);        // past the end
+    shot("19_after_replay");
+    // A tap during the replay skips it.
+    tap(280, 225); step(300);                     // Setup tab
+    tap(40, 11);
+    for (int i = 0; i < 10; i++) step(50);
+    tap(160, 120); step(300);
+    shot("20_replay_skipped_to_setup");
     return 0;
 }

@@ -6,6 +6,12 @@
 #define ZS_SUBTITLE     "Surveillance Detector"
 #define ZS_POWERED_BY   "Zephyr Dynamics"
 
+// Boot screen steps, in ms (~5 s in all). Power-on and the logo-tap replay
+// both run these, so they always match.
+#define ZS_BOOT_MS_WIFI   2100
+#define ZS_BOOT_MS_BT     1500
+#define ZS_BOOT_MS_READY  1500
+
 #ifndef FIRMWARE_VERSION
 #define FIRMWARE_VERSION "dev"
 #endif

@@ -126,7 +126,11 @@ SPIClass            tsSpi(HSPI);
 XPT2046_Touchscreen ts(ZS_TOUCH_CS, ZS_TOUCH_IRQ);
 #endif
 
-enum Screen : uint8_t { S_BOOT, S_LIST, S_SIGNAL, S_LOG, S_SETUP, S_DETAIL, S_HUNT, S_ALERT, S_IGNORED };
+enum Screen : uint8_t { S_BOOT, S_LIST, S_SIGNAL, S_LOG, S_SETUP, S_DETAIL, S_HUNT, S_ALERT, S_IGNORED,
+                        S_REPLAY };     // the boot screen again, from a tap on the logo
+
+uint32_t replayAt = 0;
+Screen   replayFrom = S_LIST;          // the tab to go back to
 
 // SECURITY FIX (vibeguard #1): ignoring a device silences its alerts for
 // good, so it takes two deliberate taps, and Setup > Ignored devices lists
@@ -930,10 +934,31 @@ void showAlert(const Detection& d, bool isNew) {
     if (ZSettings::ledFlash()) ledUntil = now + 3000;
 }
 
+// ---- logo replay: the boot screen on a timer, while scanning carries on.
+void bootRestart();                     // with the boot art, below
+
+void startReplay() {
+    bootRestart();
+    replayAt = millis(); replayFrom = cur;
+    go(S_REPLAY);
+}
+
+// Same steps and timings as power-on (main.cpp), minus the moment the radios
+// actually start -- they are already running.
+void paintReplay() {
+    uint32_t t = millis() - replayAt;
+    const uint32_t a = ZS_BOOT_MS_WIFI, b = a + ZS_BOOT_MS_BT, end = b + ZS_BOOT_MS_READY;
+    if (t >= end) { go(replayFrom); return; }
+    if (t < a)      ZUI::bootFrame("starting WiFi", 0.35f * t / a);
+    else if (t < b) ZUI::bootFrame("starting Bluetooth", 0.4f + 0.4f * (t - a) / ZS_BOOT_MS_BT);
+    else            ZUI::bootFrame("ready", 0.8f + 0.2f * (t - b) / ZS_BOOT_MS_READY);
+}
+
 void paint() {
     bool full = needFull; needFull = false;
     uint32_t now = millis();
     if (cur == S_ALERT) { if (full) paintAlert(); return; }
+    if (cur == S_REPLAY) { paintReplay(); return; }
 
     if (cur == S_DETAIL) { paintDetail(full); return; }
     if (cur == S_HUNT)   { paintHunt(full);   return; }
@@ -958,6 +983,7 @@ void paint() {
 
 uint32_t paintInterval() {
     switch (cur) {
+        case S_REPLAY: return 50;          // the boot loop's own frame rate
         case S_HUNT:   return 200;
         case S_SIGNAL: return 250;
         case S_LIST:   return 500;
@@ -1216,9 +1242,15 @@ void onScroll(int rows) {
 void onTap(int x, int y) {
     bool inNav = y >= 210;
 
-    // Home: top-left corner -> List, scrolled to the top. Not on Alert, which
-    // wants a real Dismiss / Hunt / Ignore.
+    // Replaying the boot screen: any tap skips back to the tab.
+    if (cur == S_REPLAY) { go(replayFrom); return; }
+
+    // Top-left corner. On a tab it is the ZScan logo, and replays the boot
+    // screen; on Device, Hunt and Ignored it is the house: Home -> List,
+    // scrolled to the top. Not on Alert, which wants a real Dismiss / Hunt /
+    // Ignore.
     if (cur != S_ALERT && y < HOME_H && x < HOME_W) {
+        if (tabIndex(cur) >= 0) { startReplay(); return; }
         listOff = 0;
         go(S_LIST);
         return;
@@ -1343,6 +1375,12 @@ float    blipT[3] = { 0, 0, 0 };
 const int8_t BLIP[3][2] = { { 4, 11 }, { 12, 4 }, { 13, 11 } };
 char     bootStatus[32] = "";
 bool     bootFirst = true;
+
+// The next bootFrame() starts from a clean screen, as at power-on.
+void bootRestart() {
+    bootFirst = true; bootStatus[0] = 0;
+    for (float& b : blipT) b = 0;
+}
 
 const uint8_t OFF_RGB[3] = { 20, 26, 25 }, ON_RGB[3] = { 93, 202, 165 }, RED_RGB[3] = { 240, 149, 149 };
 uint16_t mix(const uint8_t* a, const uint8_t* b, float t) {
@@ -1552,14 +1590,14 @@ void loop() {
     }
     uint8_t sl = ZSettings::sleepMinutes();
     // Alert, Hunt and Detail are watched, not touched: never sleep on them.
-    bool watched = cur == S_ALERT || cur == S_HUNT || cur == S_DETAIL;
+    bool watched = cur == S_ALERT || cur == S_HUNT || cur == S_DETAIL || cur == S_REPLAY;
     if (!asleep && sl && !watched && now - lastTouchMs > (uint32_t)sl * 60000UL) {
         asleep = true; backlight(0);
     }
 
     if (cur == S_DETAIL || cur == S_HUNT) histSample();
 
-    if (cur != S_ALERT && cur != S_DETAIL && cur != S_HUNT && cur != S_IGNORED && now - lastIcon > 100) {
+    if (tabIndex(cur) >= 0 && now - lastIcon > 100) {       // the tabs' status bar only
         lastIcon = now; if (!needFull && !asleep) statusIcon();
     }
     if (!asleep && (needFull || now - lastPaint >= paintInterval())) {
