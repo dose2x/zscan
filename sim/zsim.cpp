@@ -317,5 +317,20 @@ int main(int argc, char** argv) {
     shot("23_list_following_and_away");
     tap(160, 62 + 14); step(1100);                // top row: the tail
     shot("24_detail_following");
+
+    // Two alerts for one waiting slot: during a hunt a plate reader takes it,
+    // then a second tag turns FOLLOWING. Neither may be lost -- the catch
+    // shows when the hunt ends, and the FOLLOWING card right after it.
+    tap(53, 225); step(400);                      // Detail -> Hunt
+    engine.postBle(mk(16, DetectionType::ALPR, -58, -66, "Motorola Solutions", nullptr, Confidence::HIGH_CONF, 0));
+    step(); step();
+    Detection tail2 = tail; tail2.mac[5] = 15; tail2.rssi = tail2.prevRssi = -48;
+    engine.postBle(tail2);
+    for (int i = 0; i < 60; i++) step(100);       // a FOLLOWING check comes and goes
+    tap(160, 225); step(); step();                // end the hunt
+    shot("25_after_hunt_the_catch");
+    tap(53, 225); step(600);                      // Dismiss it
+    for (int i = 0; i < 60; i++) step(100);       // the next FOLLOWING check
+    shot("26_following_not_lost");
     return 0;
 }

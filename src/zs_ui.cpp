@@ -797,7 +797,7 @@ void paintDetail(bool full) {
         if (fl) {
             // FOLLOWING with how much of the way; AWAY spelled out.
             char chip[32];
-            if (fl == FLAG_FOLLOW) snprintf(chip, sizeof chip, "FOLLOWING %u stops", d->stops);
+            if (fl == FLAG_FOLLOW) snprintf(chip, sizeof chip, "FOLLOWING YOU");
             else                   snprintf(chip, sizeof chip, "AWAY FROM OWNER");
             T->setTextDatum(MR_DATUM); T->setTextColor(flagColour(fl), BG);
             T->drawString(chip, 310, 38, 1);
@@ -922,16 +922,13 @@ void paintAlert() {
     char top[40]; snprintf(top, sizeof top, "%s confidence  -  %s", confText(d.conf),
                            alertNew ? "new" : "back again");
     // A device on your trail says so instead: that is why the card is up.
+    // Trail keeps only the last STOPS_N stops, so the count and the minutes
+    // are a floor ("your last 3 stops"), never the whole story.
     if (Trail::following(d)) {
-        snprintf(top, sizeof top, "FOLLOWING: %u stops over %u min", d.stops, Trail::spanMin(d));
+        snprintf(top, sizeof top, "FOLLOWING: your last %u stops, %u min", d.stops, Trail::spanMin(d));
         T->setTextColor(ROSE, g.bg);
     }
     T->drawString(top, 14, 14, 1);
-    if (d.owner == OWNER_AWAY) {                       // trackers only: their own word
-        T->setTextDatum(TR_DATUM); T->setTextColor(G_AMBER.bar, g.bg);
-        T->drawString("away from owner", 306, 14, 1);
-        T->setTextDatum(TL_DATUM);
-    }
     T->setTextColor(TXT, g.bg);
     T->setTextSize(2); T->drawString(kindText(d.type), 14, 28, 2); T->setTextSize(1);
     char nm[40]; clipTo(*T, labelOf(d), nm, sizeof nm, 290, 2);
@@ -942,6 +939,11 @@ void paintAlert() {
     T->setTextColor(g.fg, g.bg);
     char rs[16]; snprintf(rs, sizeof rs, "%d dBm", d.rssi);
     T->drawString(rs, 14, 108, 2); T->drawString(tagText(d.type), 130, 108, 2);
+    if (d.owner) {                                     // trackers only: their own word
+        T->setTextColor(g.bar, g.bg); T->drawString("owner", 230, 96, 1);
+        T->setTextColor(d.owner == OWNER_AWAY ? G_AMBER.bar : g.fg, g.bg);
+        T->drawString(d.owner == OWNER_AWAY ? "away" : "nearby", 230, 108, 2);
+    }
 
     T->fillRoundRect(14, 140, 292, 8, 4, g.deep);
     int w = (int)(292 * pctOf(d.rssi));
@@ -972,8 +974,26 @@ void openDevice(const uint8_t* mac, Screen s) {
     memcpy(selMac, mac, 6); selValid = true; histReset(); go(s);
 }
 
+// Devices whose FOLLOWING card has been on screen (once per power-on each).
+// Written by showAlert() itself, never before: a FOLLOWING alert that had to
+// wait, or lost its place in the queue, is not marked, so checkFollowing()
+// offers it again on its next pass instead of it being lost.
+constexpr int FOLLOW_KNOWN_N = 16;
+uint8_t followKnown[FOLLOW_KNOWN_N][6];
+uint8_t followKnownN = 0, followKnownNext = 0;
+
+bool followAlerted(const uint8_t* mac) {
+    for (int i = 0; i < followKnownN; i++) if (sameMac(followKnown[i], mac)) return true;
+    return false;
+}
+
 void showAlert(const Detection& d, bool isNew) {
     uint32_t now = millis();
+    if (Trail::following(d) && !followAlerted(d.mac)) {
+        memcpy(followKnown[followKnownNext], d.mac, 6);          // oldest drops off
+        followKnownNext = (followKnownNext + 1) % FOLLOW_KNOWN_N;
+        if (followKnownN < FOLLOW_KNOWN_N) followKnownN++;
+    }
     alertCopy = d; alertNew = isNew; alertShownAt = now;
     if (asleep) { asleep = false; backlight(ZSettings::brightness()); }
     lastTouchMs = now;
@@ -986,14 +1006,7 @@ void showAlert(const Detection& d, bool isNew) {
 // few seconds the active rows are looked over instead, and each device that
 // has turned FOLLOWING alerts once (per power-on), whatever its kind, unless
 // alerts are off or it is ignored.
-constexpr int FOLLOW_KNOWN_N = 16;
-uint8_t followKnown[FOLLOW_KNOWN_N][6];
-uint8_t followKnownN = 0, followKnownNext = 0;
-
-bool followAlerted(const uint8_t* mac) {
-    for (int i = 0; i < followKnownN; i++) if (sameMac(followKnown[i], mac)) return true;
-    return false;
-}
+bool pendingFollow = false;            // the pending alert came from here (so it can be retried)
 
 void checkFollowing() {
     if (ZSettings::alertLevel() == ZSettings::ALERT_OFF) return;
@@ -1005,12 +1018,10 @@ void checkFollowing() {
         if (!best || d->rssi > best->rssi) best = d;
     }
     if (!best) return;
-    memcpy(followKnown[followKnownNext], best->mac, 6);          // oldest drops off
-    followKnownNext = (followKnownNext + 1) % FOLLOW_KNOWN_N;
-    if (followKnownN < FOLLOW_KNOWN_N) followKnownN++;
     if (cur == S_HUNT || cur == S_ALERT) {
-        // Shown when the hunt or the card on screen is done with.
-        if (!pendingValid) { pendingAlert = *best; pendingNew = false; pendingValid = true; }
+        // Shown when the hunt or the card on screen is done with. A slot
+        // already taken is left alone: this one is asked again in 5 s.
+        if (!pendingValid) { pendingAlert = *best; pendingNew = false; pendingValid = true; pendingFollow = true; }
     } else {
         showAlert(*best, false);
     }
@@ -1634,10 +1645,15 @@ void loop() {
         alertScanMs = now;
         if (best) {
             bool isNew = (best == lat) ? E->latestIsNew() : true;
-            if (cur == S_HUNT) {
-                // Don't pull someone off a hunt; show it the moment they leave.
-                if (!pendingValid || better(best, &pendingAlert)) {
-                    pendingAlert = *best; pendingNew = isNew; pendingValid = true;
+            // Don't pull someone off a hunt, and don't cover a FOLLOWING card
+            // (it shows once per power-on): wait, and show it the moment
+            // they are done. A FOLLOWING alert that is only waiting gives up
+            // its place -- checkFollowing() asks again -- while a catch has
+            // no second chance.
+            const bool followCardUp = cur == S_ALERT && Trail::following(alertCopy);
+            if (cur == S_HUNT || followCardUp) {
+                if (!pendingValid || pendingFollow || better(best, &pendingAlert)) {
+                    pendingAlert = *best; pendingNew = isNew; pendingValid = true; pendingFollow = false;
                 }
             } else {
                 showAlert(*best, isNew);
@@ -1648,7 +1664,7 @@ void loop() {
     if (now - lastFollowCheck >= 5000) { lastFollowCheck = now; checkFollowing(); }
 
     if (pendingValid && cur != S_HUNT && cur != S_ALERT) {
-        pendingValid = false;
+        pendingValid = false; pendingFollow = false;
         showAlert(pendingAlert, pendingNew);
     }
     if (cur == S_ALERT && now - alertShownAt > 20000) { go(lastTab); stopLed(); }
