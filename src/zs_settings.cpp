@@ -7,6 +7,7 @@ uint8_t s_alert = ZSettings::ALERT_HIGH;
 bool    s_led   = true;
 uint8_t s_bri   = 70;
 bool    s_ib    = false;     // retail beacons are noise for most people
+bool    s_spk   = false;     // so are the speakers in most kitchens
 uint8_t s_sleep = 2;
 }
 
@@ -18,6 +19,7 @@ void begin() {
     s_led   = prefs.getBool("led", s_led);
     s_bri   = prefs.getUChar("bri", s_bri);
     s_ib    = prefs.getBool("ib", s_ib);
+    s_spk   = prefs.getBool("spk", s_spk);
     s_sleep = prefs.getUChar("sleep", s_sleep);
     prefs.end();
     if (s_alert > 2) s_alert = ALERT_HIGH;
@@ -30,6 +32,7 @@ void save() {
     prefs.putBool("led", s_led);
     prefs.putUChar("bri", s_bri);
     prefs.putBool("ib", s_ib);
+    prefs.putBool("spk", s_spk);
     prefs.putUChar("sleep", s_sleep);
     prefs.end();
 }
@@ -38,6 +41,7 @@ uint8_t alertLevel()   { return s_alert; }   void setAlertLevel(uint8_t v)  { s_
 bool    ledFlash()     { return s_led; }     void setLedFlash(bool v)       { s_led = v; }
 uint8_t brightness()   { return s_bri; }     void setBrightness(uint8_t p)  { s_bri = p; }
 bool    iBeacons()     { return s_ib; }      void setIBeacons(bool v)       { s_ib = v; }
+bool    listeners()    { return s_spk; }     void setListeners(bool v)      { s_spk = v; }
 uint8_t sleepMinutes() { return s_sleep; }   void setSleepMinutes(uint8_t m){ s_sleep = m; }
 
 bool loadTouchCal(float c[6]) {

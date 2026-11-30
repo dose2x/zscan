@@ -13,6 +13,7 @@ namespace ZSettings {
     bool    ledFlash();            void setLedFlash(bool v);
     uint8_t brightness();          void setBrightness(uint8_t pct);   // 20..100
     bool    iBeacons();            void setIBeacons(bool v);
+    bool    listeners();           void setListeners(bool v);         // smart speakers
     uint8_t sleepMinutes();        void setSleepMinutes(uint8_t m);   // 0 = never
 
     // Touch calibration: screen = c[0]*a + c[1]*b + c[2] (x) and

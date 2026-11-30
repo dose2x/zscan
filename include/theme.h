@@ -80,7 +80,11 @@ namespace Theme {
                  vaporPink, vaporPurple, vaporBlue, vaporYellow,
                  green, amber, red;
     };
-    static const uint8_t PALETTE_COUNT = 6;
+    static const uint8_t PALETTE_COUNT = 7;
+    // DU5K: the dusk palette off the Ring Ding Dong opener (indigo night, a
+    // peach and rose sun, teal grid). The alert card's skins take their
+    // colours straight from it rather than working them out (alert_skin.h).
+    static const uint8_t PALETTE_DUSK = 6;
     extern const Palette kPalettes[PALETTE_COUNT];
 
     // Overwrites BG/PURPLE/etc. from kPalettes[idx] (clamped). Call
@@ -703,7 +707,7 @@ namespace Theme {
     // Covers A-Z, 0-9, space, '!'; anything else is silently skipped.
     // LG is sized for the boot splash title, MD for the ALERT screen's
     // "!! DETECTION !!" — pick whichever fits the string in question.
-    enum class BangersSize { LG, MD };
+    enum class BangersSize { LG, MD, SM };   // SM: the info card (bangers_font.h)
 
     // x,y is the top-left of the font's ascender box, same convention
     // as TFT_eSPI's setCursor for the built-in font.
@@ -718,6 +722,9 @@ namespace Theme {
     // Total advance width of s at the given size, for centering —
     // same role as TFT_eSPI's textWidth().
     int bangersTextWidth(const char* s, BangersSize size);
+    // The inked box of s (x0,y0 inclusive, x1,y1 exclusive), relative to the
+    // x,y drawBangersText takes.
+    void bangersInkBox(const char* s, BangersSize size, int& x0, int& y0, int& x1, int& y1);
 
     // One LG glyph drawn at any scale, for the desk clock. Sampled rather
     // than pixel-doubled, so a digit at x1.6 keeps its curves instead of

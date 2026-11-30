@@ -37,8 +37,20 @@ void SdLog::tick() {}
 bool Settings::wifi5() { return true; }
 #endif
 
-// The one setting the engine reads: which kinds to report at all.
+// The one setting the engine reads: which kinds to report at all. iBeacons
+// and smart speakers ship off, as upstream: a shop or a kitchen counter full
+// of them is not a threat. Setup > "Also show" turns them on.
 bool Settings::typeEnabled(DetectionType t) {
-    if (t == DetectionType::IBEACON) return ZSettings::iBeacons();
+    if (t == DetectionType::IBEACON)  return ZSettings::iBeacons();
+    if (t == DetectionType::LISTENER) return ZSettings::listeners();
     return true;
+}
+
+// No GPS on these boards: never a fix. Places then tells one stop from the
+// next by the WiFi around it alone (places.h).
+#include "gnss.h"
+namespace Gnss {
+static const Fix s_none;
+const Fix& fix() { return s_none; }
+bool fresh(uint32_t) { return false; }
 }

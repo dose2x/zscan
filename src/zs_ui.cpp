@@ -17,6 +17,7 @@
 #include "detection.h"
 #include "ignore_list.h"
 #include "state.h"
+#include "trail.h"
 
 namespace {
 
@@ -50,7 +51,7 @@ const Group& groupOf(DetectionType t) {
         case DetectionType::META:
             return G_AMBER;
         case DetectionType::CAMERA: case DetectionType::RING:
-        case DetectionType::IBEACON:
+        case DetectionType::IBEACON: case DetectionType::LISTENER:
             return G_BLUE;
         default:
             return G_TEAL;
@@ -78,6 +79,7 @@ const char* tagText(DetectionType t) {
         case DetectionType::GOOGLE_TAG:  return "G-TAG";
         case DetectionType::EVILTWIN:    return "FAKE AP";
         case DetectionType::MINE:        return "MINE";
+        case DetectionType::LISTENER:    return "SPEAKER";
         case DetectionType::UNKNOWN:     return "?";
         default:                         return detectionTypeName(t);
     }
@@ -103,6 +105,7 @@ const char* kindText(DetectionType t) {
         case DetectionType::CAMERA:  return "IP camera";
         case DetectionType::RING:    return "Ring camera";
         case DetectionType::IBEACON: return "iBeacon";
+        case DetectionType::LISTENER:return "Smart speaker";
         case DetectionType::MINE:    return "Your alert";
         default:                     return "Device";
     }
@@ -214,6 +217,19 @@ const char* labelOf(const Detection& d) {
     return v[0] ? v : kindText(d.type);
 }
 
+// The one thing worth flagging on a row, if any. FOLLOWING (Trail: heard at
+// three or more of your stops, over 15 min or more, and at every one between)
+// outranks AWAY (a tracker's own advert saying its owner is not near it),
+// being the stronger claim. AWAY alone is common -- lost keys on a bus.
+enum Flag : uint8_t { FLAG_NONE, FLAG_AWAY, FLAG_FOLLOW };
+Flag flagOf(const Detection& d) {
+    if (Trail::following(d)) return FLAG_FOLLOW;
+    if (d.owner == OWNER_AWAY) return FLAG_AWAY;
+    return FLAG_NONE;
+}
+uint16_t flagColour(Flag f);           // after the colours' groups, below
+const char* flagShort(Flag f) { return f == FLAG_FOLLOW ? "FOLLOWING" : f == FLAG_AWAY ? "AWAY" : ""; }
+
 int trendOf(const Detection& d) {
     if (d.prevRssi == 0) return 0;
     int diff = (int)d.rssi - (int)d.prevRssi;
@@ -275,6 +291,8 @@ void led(bool r, bool g, bool b) {      // active LOW
     digitalWrite(ZS_LED_B, b ? LOW : HIGH);
 }
 #endif
+
+uint16_t flagColour(Flag f) { return f == FLAG_FOLLOW ? ROSE : G_AMBER.bar; }
 
 // Ends the alert blink for good; led(false...) alone is undone by the
 // blink timer on the next pass.
@@ -477,9 +495,14 @@ void paintList(bool full) {
             const Detection& d = *act[listOff + r];
             memcpy(listMac[r], d.mac, 6);
             drawTag(g, 8, oy + 6, d.type);
-            char nm[40]; clipTo(g, labelOf(d), nm, sizeof nm, 180, 2);
+            Flag fl = flagOf(d);
+            char nm[40]; clipTo(g, labelOf(d), nm, sizeof nm, fl ? 126 : 180, 2);
             g.setTextDatum(ML_DATUM); g.setTextColor(TXT, BG);
             g.drawString(nm, 74, oy + 14, 2);
+            if (fl) {                                   // FOLLOWING / AWAY, before the signal
+                g.setTextColor(flagColour(fl), BG);
+                g.drawString(flagShort(fl), 206, oy + 14, 1);
+            }
             char rs[8]; snprintf(rs, sizeof rs, "%d", d.rssi);
             g.setTextDatum(MR_DATUM); g.setTextColor(DIM, BG);
             g.drawString(rs, 298, oy + 14, 1);
@@ -632,7 +655,7 @@ void paintLog(bool full) {
 
 // ================================================================ SETUP
 constexpr int SET_Y = 24, SET_H = 19, SET_ROWS = 8;
-const char* const SET_LABELS[SET_ROWS] = { "Alerts for", "LED flash", "Brightness", "iBeacons",
+const char* const SET_LABELS[SET_ROWS] = { "Alerts for", "LED flash", "Brightness", "Also show",
                                            "Screen sleep", "Clear log", "Ignored devices",
                                            "Calibrate touch" };
 
@@ -643,7 +666,10 @@ void setValue(int r, char* out, size_t n, uint16_t& col) {
                   snprintf(out, n, "%s >", v[ZSettings::alertLevel() % 3]); break; }
         case 1: snprintf(out, n, ZSettings::ledFlash() ? "on" : "off"); col = ZSettings::ledFlash() ? TEAL : DIM; break;
         case 2: snprintf(out, n, "%u%%", ZSettings::brightness()); break;
-        case 3: snprintf(out, n, ZSettings::iBeacons() ? "on" : "off"); col = ZSettings::iBeacons() ? TEAL : DIM; break;
+        // The kinds that ship off (iBeacons, smart speakers): one row, four steps.
+        case 3: { bool ib = ZSettings::iBeacons(), sp = ZSettings::listeners();
+                  snprintf(out, n, "%s >", ib && sp ? "both" : ib ? "iBeacons" : sp ? "speakers" : "neither");
+                  col = (ib || sp) ? TEAL : DIM; break; }
         case 4: if (ZSettings::sleepMinutes()) snprintf(out, n, "%u min", ZSettings::sleepMinutes());
                 else snprintf(out, n, "never");
                 break;
@@ -750,8 +776,11 @@ void graphFull(uint16_t col) {
 void paintDetail(bool full) {
     const Detection* d = findByMac(selMac);
     const int gx = GX, gy = GY, gw = GW, gh = GH;
-    if (full || (d != nullptr) != detailHad) {
+    static Flag detailFlag = FLAG_NONE;  // the chip on screen: a change redraws all
+    Flag fl = d ? flagOf(*d) : FLAG_NONE;
+    if (full || (d != nullptr) != detailHad || fl != detailFlag) {
         detailHad = d != nullptr;
+        detailFlag = fl;
         detailGraphN = -1;
         T->fillScreen(BG); subBar("device");
         bool armed = millis() < ignoreArmedUntil;
@@ -763,8 +792,16 @@ void paintDetail(bool full) {
             return;
         }
         drawTag(*T, 10, 30, d->type);
-        char nm[40]; clipTo(*T, labelOf(*d), nm, sizeof nm, 230, 2);
+        char nm[40]; clipTo(*T, labelOf(*d), nm, sizeof nm, fl ? 128 : 230, 2);
         T->setTextDatum(ML_DATUM); T->setTextColor(TXT, BG); T->drawString(nm, 76, 38, 2);
+        if (fl) {
+            // FOLLOWING with how much of the way; AWAY spelled out.
+            char chip[32];
+            if (fl == FLAG_FOLLOW) snprintf(chip, sizeof chip, "FOLLOWING %u stops", d->stops);
+            else                   snprintf(chip, sizeof chip, "AWAY FROM OWNER");
+            T->setTextDatum(MR_DATUM); T->setTextColor(flagColour(fl), BG);
+            T->drawString(chip, 310, 38, 1);
+        }
         char mac[20]; fmtMac(mac, sizeof mac, d->mac);
         const char* keys[4] = { "mac", "last heard", "matched", "signal" };
         T->setTextDatum(TL_DATUM); T->setTextColor(DIM, BG);
@@ -884,7 +921,17 @@ void paintAlert() {
     T->setTextColor(g.bar, g.bg);
     char top[40]; snprintf(top, sizeof top, "%s confidence  -  %s", confText(d.conf),
                            alertNew ? "new" : "back again");
+    // A device on your trail says so instead: that is why the card is up.
+    if (Trail::following(d)) {
+        snprintf(top, sizeof top, "FOLLOWING: %u stops over %u min", d.stops, Trail::spanMin(d));
+        T->setTextColor(ROSE, g.bg);
+    }
     T->drawString(top, 14, 14, 1);
+    if (d.owner == OWNER_AWAY) {                       // trackers only: their own word
+        T->setTextDatum(TR_DATUM); T->setTextColor(G_AMBER.bar, g.bg);
+        T->drawString("away from owner", 306, 14, 1);
+        T->setTextDatum(TL_DATUM);
+    }
     T->setTextColor(TXT, g.bg);
     T->setTextSize(2); T->drawString(kindText(d.type), 14, 28, 2); T->setTextSize(1);
     char nm[40]; clipTo(*T, labelOf(d), nm, sizeof nm, 290, 2);
@@ -932,6 +979,41 @@ void showAlert(const Detection& d, bool isNew) {
     lastTouchMs = now;
     go(S_ALERT);
     if (ZSettings::ledFlash()) ledUntil = now + 3000;
+}
+
+// ---- FOLLOWING alerts. A device turns FOLLOWING while it is already being
+// heard -- no new sighting, so the seq check in loop() never sees it. Every
+// few seconds the active rows are looked over instead, and each device that
+// has turned FOLLOWING alerts once (per power-on), whatever its kind, unless
+// alerts are off or it is ignored.
+constexpr int FOLLOW_KNOWN_N = 16;
+uint8_t followKnown[FOLLOW_KNOWN_N][6];
+uint8_t followKnownN = 0, followKnownNext = 0;
+
+bool followAlerted(const uint8_t* mac) {
+    for (int i = 0; i < followKnownN; i++) if (sameMac(followKnown[i], mac)) return true;
+    return false;
+}
+
+void checkFollowing() {
+    if (ZSettings::alertLevel() == ZSettings::ALERT_OFF) return;
+    const Detection* best = nullptr;
+    for (uint8_t i = 0; i < E->logCount(); i++) {
+        const Detection* d = E->logAt(i);
+        if (!d || !d->active || d->restored || !Trail::following(*d)) continue;
+        if (IgnoreList::contains(d->mac) || followAlerted(d->mac)) continue;
+        if (!best || d->rssi > best->rssi) best = d;
+    }
+    if (!best) return;
+    memcpy(followKnown[followKnownNext], best->mac, 6);          // oldest drops off
+    followKnownNext = (followKnownNext + 1) % FOLLOW_KNOWN_N;
+    if (followKnownN < FOLLOW_KNOWN_N) followKnownN++;
+    if (cur == S_HUNT || cur == S_ALERT) {
+        // Shown when the hunt or the card on screen is done with.
+        if (!pendingValid) { pendingAlert = *best; pendingNew = false; pendingValid = true; }
+    } else {
+        showAlert(*best, false);
+    }
 }
 
 // ---- logo replay: the boot screen on a timer, while scanning carries on.
@@ -1345,7 +1427,10 @@ void onTap(int x, int y) {
                 case 2: { uint8_t b = ZSettings::brightness();
                           b = b >= 100 ? 70 : b >= 70 ? 40 : b >= 40 ? 20 : 100;
                           ZSettings::setBrightness(b); backlight(b); break; }
-                case 3: ZSettings::setIBeacons(!ZSettings::iBeacons()); break;
+                case 3: { // neither -> iBeacons -> speakers -> both -> neither
+                          uint8_t s = (ZSettings::iBeacons() ? 1 : 0) | (ZSettings::listeners() ? 2 : 0);
+                          s = (s + 1) & 3;
+                          ZSettings::setIBeacons(s & 1); ZSettings::setListeners(s & 2); break; }
                 case 4: { static const uint8_t m[] = { 0, 1, 2, 5, 10 };
                           uint8_t c = ZSettings::sleepMinutes(), nx = 0;
                           for (int i = 0; i < 5; i++) if (m[i] == c) nx = m[(i + 1) % 5];
@@ -1559,6 +1644,9 @@ void loop() {
             }
         }
     }
+    static uint32_t lastFollowCheck = 0;
+    if (now - lastFollowCheck >= 5000) { lastFollowCheck = now; checkFollowing(); }
+
     if (pendingValid && cur != S_HUNT && cur != S_ALERT) {
         pendingValid = false;
         showAlert(pendingAlert, pendingNew);

@@ -18,6 +18,7 @@
 #include "ignore_list.h"
 #include "zs_settings.h"
 #include "zs_ui.h"
+#include "places.h"
 
 // ---- the engine: an in-memory log, newest first ---------------------
 static Detection s_log[64];
@@ -126,6 +127,7 @@ int main(int argc, char** argv) {
     SimClock::nowMs = 2000000;
 
     ZSettings::begin();
+    Places::begin();
     tft.init(); tft.setRotation(1);
     ZUI::begin(tft, engine);
 
@@ -289,5 +291,31 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 10; i++) step(50);
     tap(160, 120); step(300);
     shot("20_replay_skipped_to_setup");
+
+    // FOLLOWING. Three stops, 20 minutes apart in all; an AirTag away from its
+    // owner heard at every one of them, and a second one that is only away.
+    tap(40, 225); step(600);                      // List
+    uint32_t t0 = millis();
+    Places::forceNew(t0 - 1200000); Places::forceNew(t0 - 600000); Places::forceNew(t0);
+    Detection tail = mk(13, DetectionType::AIRTAG, -40, -40, "Apple", nullptr, Confidence::MED_CONF, 0);
+    tail.owner = OWNER_AWAY; tail.stops = 3;
+    for (int i = 0; i < 3; i++) {
+        tail.stopPlace[i] = (uint8_t)(i + 1);
+        tail.stopFirstMin[i] = (uint16_t)((t0 - 1200000 + i * 600000) / 60000);
+        tail.stopLastMin[i]  = (uint16_t)(tail.stopFirstMin[i] + 1);
+    }
+    Detection lost = mk(14, DetectionType::AIRTAG, -42, -42, "Apple", nullptr, Confidence::MED_CONF, 0);
+    lost.owner = OWNER_AWAY;
+    engine.postBle(lost);
+    engine.postBle(tail);
+    step(); step();
+    shot("21_before_follow_check");               // AirTags are not "high only": no card yet
+    for (int i = 0; i < 60; i++) step(100);       // the 5 s FOLLOWING check
+    shot("22_following_alert");
+    tap(53, 225); step(600);                      // Dismiss
+    for (int i = 0; i < 6; i++) step(100);
+    shot("23_list_following_and_away");
+    tap(160, 62 + 14); step(1100);                // top row: the tail
+    shot("24_detail_following");
     return 0;
 }

@@ -7,7 +7,7 @@
 // The speaker's two rows: on the boards with one, and in the emulator, where
 // they are listed only with SQUACHSIM_SPEAKER set (for the release clip) so
 // the web emulator never offers a sound it cannot make.
-#if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(TDECK_PLUS) || defined(STICKS3) || defined(CARDPUTER_ADV) || !defined(ESP32)
+#if defined(FREENOVE_S3) || defined(FREENOVE_S3_35) || defined(TDECK_PLUS) || defined(STICKS3) || defined(CARDPUTER_ADV) || defined(WS_C5_35) || defined(MEOWKIT) || !defined(ESP32)
 #define SQW_SOUND_ROWS 1
 #else
 #define SQW_SOUND_ROWS 0
@@ -96,6 +96,7 @@ enum class SettingsRow : uint8_t {
     EXT_SCREEN,      // the Cardputer ADV only: a second panel on the EXT header
     DET_STYLE,       // on the APPEARANCE page: XP or CLASSIC detection counters
     LAVA_LAMP,       // on the APPEARANCE page, boards with a battery: the home screen's lamp, on or off
+    SEASONAL,        // on the APPEARANCE page: AUTO (the December look, Dec 1-26) or OFF
     CLOCK_FORMAT,    // on the DESK MODE page: 12-hour or 24-hour time
     FONTS,           // on the APPEARANCE page: opens the FONTS page
     FONT_MENUS,      // on the FONTS page: list and settings rows
@@ -105,11 +106,34 @@ enum class SettingsRow : uint8_t {
     FONT_XP,         // on the FONTS page: the XP counter tiles, 1x or 2x
     FONT_PETS,       // on the FONTS page: the pets' balloons
     FONT_PREVIEW,    // on the FONTS page: a sample of the last kind moved, at its size
+    ALERT_CARD,      // on the APPEARANCE page: opens the ALERT CARD page
+    ALERT_STYLE,     // on the ALERT CARD page: opens the style browser (a live card, arrows to step)
+    ALERT_MOTION,    // on the ALERT CARD page: OPEN WITH ANIMATION, yes or no
+    ALERT_DESK,      // on the ALERT CARD page: SUNSET BEHIND, yes or no
 #if defined(SENSE_CYD_APP)
     SENSING,         // HUMAN SENSING: WiFi motion sensing on the CYD's own radio (opens the screen)
 #endif
     MY_ALERTS,       // MY ALERTS: the owner's own WiFi names to alert on (opens the screen)
     CRYPTID_GUIDE,   // CRYPTID FIELD GUIDE: who has been found, and equipping Mothman (opens the screen)
+    // The WARDRIVE page, on the boards that wardrive. WARDRIVE_PAGE is the
+    // row that opens it, showing what WARDRIVE is doing; the page itself has
+    // the switch (WATCH_WARDRIVE) and these:
+    WARDRIVE_PAGE,
+    WD_GPS,          // the fix: satellites, or why there is none
+    WD_COUNT,        // this drive: networks and Bluetooth devices written
+    WD_KEPT,         // the file being written (SD), or how full the watch's log is
+    WD_UPLOAD,       // UPLOAD NOW: to WiGLE over the saved WiFi (SQW_WIGLE_UPLOAD)
+    WD_AUTO,         // AUTO UPLOAD: OFF, or ON CHARGER
+    WD_KEY,          // WIGLE KEY: whose, or how to set it
+    WD_LAST,         // LAST UPLOAD: when, and how many rows
+    WD_WEB,          // the boards without the upload: it is on squachwatch.com
+    // Random encounters: the FIELD JOURNAL row opens its page, which has the
+    // ENCOUNTERS setting and one row per kind (JOURNAL_0 + Encounters::Kind).
+    JOURNAL,
+    ENCOUNTERS,
+    FREE_ROLL,       // READY, or how long until the next: selecting it rolls
+    JOURNAL_0, JOURNAL_1, JOURNAL_2, JOURNAL_3, JOURNAL_4, JOURNAL_5, JOURNAL_6, JOURNAL_7, JOURNAL_8,
+    JOURNAL_9,
     BACK,
     COUNT,
     NONE = 255
@@ -126,7 +150,7 @@ void uiSettingsScroll(int delta);     // positive = scroll down
 // Each page keeps its OWN scroll position, so leaving a page and coming back
 // puts you where you were instead of at the top -- the list is long enough
 // that losing your place was the most-felt annoyance on this screen.
-enum class SettingsPage : uint8_t { MAIN = 0, APPEARANCE = 1, SYSTEM = 2, DESK = 3, WATCH = 4, FONTS = 5 };
+enum class SettingsPage : uint8_t { MAIN = 0, APPEARANCE = 1, SYSTEM = 2, DESK = 3, WATCH = 4, FONTS = 5, ALERT_CARD = 6, WARDRIVE = 7, JOURNAL = 8 };
 // Where UP goes from a page: FONTS sits inside APPEARANCE, the rest inside MAIN.
 SettingsPage uiSettingsParentPage();
 void         uiSettingsOpenPage(SettingsPage p);

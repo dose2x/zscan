@@ -7,6 +7,7 @@
 #include <TFT_eSPI.h>
 #include "detection.h"
 #include "ignore_list.h"
+#include "places.h"
 #include "zs_config.h"
 #include "zs_settings.h"
 #include "zs_ui.h"
@@ -30,6 +31,7 @@ void setup() {
 
     ZSettings::begin();
     IgnoreList::begin();
+    Places::begin();              // stops, by the WiFi around: what FOLLOWING counts
 
     tft.init();
     tft.setRotation(1);           // landscape, 320x240

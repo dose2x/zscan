@@ -10,7 +10,8 @@ List, Signal, Log, Setup, plus Device, Hunt and Ignored screens.
 ## Credit and license
 
 The detection engine is [SquachWatch-CYD](https://github.com/skizzophrenic/SquachWatch-CYD),
-used unchanged. The character animations and extras were removed and replaced
+used unchanged (synced with upstream `0224887`, 2026-11-29, including its
+Trail and Places modules for the FOLLOWING verdict). The character animations and extras were removed and replaced
 with the ZScan UI (`src/zs_ui.cpp`), boot radar and settings. GPL-3.0, see
 [LICENSE](LICENSE). If you share the firmware, share this source with it.
 
