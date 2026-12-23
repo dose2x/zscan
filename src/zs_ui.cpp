@@ -1,4 +1,4 @@
-// ZScan UI -- boot radar, List, Signal, Log, Setup, Detail, Hunt, Alert.
+// ZScan UI -- boot radar, List, Signal, Log, Setup, Detail, Hunt, Alert, WiFi map.
 //
 // Draws straight to the panel, with one 320x28 sprite for list rows so a
 // refresh repaints a row in one push instead of flickering through a clear.
@@ -14,6 +14,7 @@
 #include "zs_config.h"
 #include "zs_settings.h"
 #include "zs_ui.h"
+#include "zs_wifimap.h"
 #include "detection.h"
 #include "ignore_list.h"
 #include "state.h"
@@ -130,6 +131,7 @@ XPT2046_Touchscreen ts(ZS_TOUCH_CS, ZS_TOUCH_IRQ);
 #endif
 
 enum Screen : uint8_t { S_BOOT, S_LIST, S_SIGNAL, S_LOG, S_SETUP, S_DETAIL, S_HUNT, S_ALERT, S_IGNORED,
+                        S_MAP, S_MAPNET, S_MAPPHONE,    // the WiFi map (zs_ui_map.inc)
                         S_REPLAY };     // the boot screen again, from a tap on the logo
 
 uint32_t replayAt = 0;
@@ -654,10 +656,23 @@ void paintLog(bool full) {
 }
 
 // ================================================================ SETUP
+// Boards with the WiFi map have a ninth row, first on the screen; the rows
+// are 2 px shorter there to fit it. Row numbers in the code never change:
+// setRowAt() says which one is drawn at each place.
+#if defined(ZS_WIFIMAP)
+constexpr int SET_Y = 24, SET_H = 17, SET_ROWS = 9;
+int setRowAt(int place) { return place == 0 ? 8 : place - 1; }
+#else
 constexpr int SET_Y = 24, SET_H = 19, SET_ROWS = 8;
+int setRowAt(int place) { return place; }
+#endif
 const char* const SET_LABELS[SET_ROWS] = { "Alerts for", "LED flash", "Brightness", "Also show",
                                            "Screen sleep", "Clear log", "Ignored devices",
-                                           "Calibrate touch" };
+                                           "Calibrate touch",
+#if defined(ZS_WIFIMAP)
+                                           "WiFi map",
+#endif
+};
 
 void setValue(int r, char* out, size_t n, uint16_t& col) {
     col = TXT;
@@ -678,6 +693,7 @@ void setValue(int r, char* out, size_t n, uint16_t& col) {
         case 6: snprintf(out, n, "%u >", IgnoreList::count());
                 col = IgnoreList::count() ? TXT : DIM; break;
         case 7: snprintf(out, n, fitSaved ? "saved >" : "not yet >"); col = fitSaved ? DIM : ROSE; break;
+        case 8: snprintf(out, n, "open >"); col = TEAL; break;
     }
 }
 
@@ -703,8 +719,8 @@ void paintEgg() {
 char setShown[SET_ROWS][20];
 
 void paintSetup(bool full) {
-    for (int r = 0; r < SET_ROWS; r++) {
-        int y = SET_Y + r * SET_H;
+    for (int place = 0; place < SET_ROWS; place++) {
+        const int r = setRowAt(place), y = SET_Y + place * SET_H;
         char v[20]; uint16_t col; setValue(r, v, sizeof v, col);
         if (full) {
             T->setTextDatum(ML_DATUM); T->setTextColor(TXT, BG);
@@ -963,7 +979,19 @@ bool shouldAlert(const Detection& d) {
 }
 
 // ================================================================ navigation
+#if defined(ZS_WIFIMAP)
+bool isMap(Screen s);
+#else
+bool isMap(Screen) { return false; }
+#endif
+// Screens an alert must not cover: it waits, and shows when they are done.
+bool holdsAlerts(Screen s) { return s == S_HUNT || isMap(s); }
+
 void go(Screen s) {
+#if defined(ZS_WIFIMAP)
+    // Every way out of the map comes through here, so detection always resumes.
+    if (isMap(cur) && !isMap(s)) WifiMap::end();
+#endif
     if (s == S_LIST || s == S_SIGNAL || s == S_LOG || s == S_SETUP) lastTab = s;
     cur = s; needFull = true;
     ignoreArmedUntil = 0; ignClearArmedUntil = 0;   // a confirm never carries across screens
@@ -1018,7 +1046,7 @@ void checkFollowing() {
         if (!best || d->rssi > best->rssi) best = d;
     }
     if (!best) return;
-    if (cur == S_HUNT || cur == S_ALERT) {
+    if (holdsAlerts(cur) || cur == S_ALERT) {
         // Shown when the hunt or the card on screen is done with. A slot
         // already taken is left alone: this one is asked again in 5 s.
         if (!pendingValid) { pendingAlert = *best; pendingNew = false; pendingValid = true; pendingFollow = true; }
@@ -1026,6 +1054,10 @@ void checkFollowing() {
         showAlert(*best, false);
     }
 }
+
+#if defined(ZS_WIFIMAP)
+#include "zs_ui_map.inc"
+#endif
 
 // ---- logo replay: the boot screen on a timer, while scanning carries on.
 void bootRestart();                     // with the boot art, below
@@ -1056,6 +1088,11 @@ void paint() {
     if (cur == S_DETAIL) { paintDetail(full); return; }
     if (cur == S_HUNT)   { paintHunt(full);   return; }
     if (cur == S_IGNORED) { paintIgnored(full); return; }
+#if defined(ZS_WIFIMAP)
+    if (cur == S_MAP)      { paintMap(full);      return; }
+    if (cur == S_MAPNET)   { paintMapNet(full);   return; }
+    if (cur == S_MAPPHONE) { paintMapPhone(full); return; }
+#endif
 
     if (full) {
         T->fillScreen(BG);
@@ -1266,7 +1303,7 @@ bool shakyOnly = false;                // only shaky readings so far: a fallback
 int  farN = 0;
 bool swallowed = false;                // the rest of this press does nothing
 
-bool scrollable(Screen s) { return s == S_LIST || s == S_SIGNAL || s == S_LOG || s == S_IGNORED; }
+bool scrollable(Screen s) { return s == S_LIST || s == S_SIGNAL || s == S_LOG || s == S_IGNORED || s == S_MAPNET; }
 
 TouchEv readTouch(int& x, int& y, int& rows) {
     uint32_t now = millis();
@@ -1327,6 +1364,9 @@ void onScroll(int rows) {
         case S_SIGNAL:  sigOff  += rows; break;
         case S_LOG:     logOff  += rows; break;
         case S_IGNORED: ignOff  += rows; break;
+#if defined(ZS_WIFIMAP)
+        case S_MAPNET:  mnetOff += rows; break;
+#endif
         default: return;
     }
     lastPaint = 0;                                      // repaint on this pass, not at the next tick
@@ -1396,6 +1436,11 @@ void onTap(int x, int y) {
             }
             return;
         }
+#if defined(ZS_WIFIMAP)
+        case S_MAP:      tapMap(x, y, inNav);    return;
+        case S_MAPNET:   tapMapNet(x, y, inNav); return;
+        case S_MAPPHONE: tapMapPhone(x, inNav);  return;
+#endif
         default: break;
     }
 
@@ -1429,7 +1474,11 @@ void onTap(int x, int y) {
         }
         case S_SETUP: {
             if (y >= 177) { if (y >= 188) { eggOpen = !eggOpen; paintEgg(); } break; }
-            int r = (y - SET_Y) / SET_H;
+            if (y < SET_Y) break;
+            int r = setRowAt((y - SET_Y) / SET_H);
+#if defined(ZS_WIFIMAP)
+            if (r == 8) { openMap(); break; }
+#endif
             if (r == 6) { ignOff = 0; go(S_IGNORED); break; }
             if (r == 7) { calibrate(); swallowPress(); lastTouchMs = millis(); go(S_SETUP); break; }
             switch (r) {
@@ -1603,6 +1652,9 @@ void bootFrame(const char* status, float progress) {
 }
 
 void loop() {
+#if defined(ZS_WIFIMAP)
+    WifiMap::tick();
+#endif
     uint32_t now = millis();
     if (cur == S_BOOT) {
         // First boot, or a finger held on the screen as it finishes booting
@@ -1651,7 +1703,7 @@ void loop() {
             // its place -- checkFollowing() asks again -- while a catch has
             // no second chance.
             const bool followCardUp = cur == S_ALERT && Trail::following(alertCopy);
-            if (cur == S_HUNT || followCardUp) {
+            if (holdsAlerts(cur) || followCardUp) {
                 if (!pendingValid || pendingFollow || better(best, &pendingAlert)) {
                     pendingAlert = *best; pendingNew = isNew; pendingValid = true; pendingFollow = false;
                 }
@@ -1663,7 +1715,7 @@ void loop() {
     static uint32_t lastFollowCheck = 0;
     if (now - lastFollowCheck >= 5000) { lastFollowCheck = now; checkFollowing(); }
 
-    if (pendingValid && cur != S_HUNT && cur != S_ALERT) {
+    if (pendingValid && !holdsAlerts(cur) && cur != S_ALERT) {
         pendingValid = false; pendingFollow = false;
         showAlert(pendingAlert, pendingNew);
     }
@@ -1694,7 +1746,7 @@ void loop() {
     }
     uint8_t sl = ZSettings::sleepMinutes();
     // Alert, Hunt and Detail are watched, not touched: never sleep on them.
-    bool watched = cur == S_ALERT || cur == S_HUNT || cur == S_DETAIL || cur == S_REPLAY;
+    bool watched = cur == S_ALERT || cur == S_HUNT || cur == S_DETAIL || cur == S_REPLAY || isMap(cur);
     if (!asleep && sl && !watched && now - lastTouchMs > (uint32_t)sl * 60000UL) {
         asleep = true; backlight(0);
     }

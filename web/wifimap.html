@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ZScan WiFi map</title>
+<style>
+:root{--bg:#0b0d10;--panel:#16191e;--line:#2a3038;--sel:#232830;--txt:#e6e8eb;--dim:#a4adb8;--teal:#5dcaa5;--rose:#f09595}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.4 system-ui,-apple-system,Roboto,sans-serif;
+ min-height:100dvh;display:flex;flex-direction:column;padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+button{font:inherit;color:var(--txt);background:var(--sel);border:0;border-radius:8px;min-height:44px;padding:0 14px;cursor:pointer;touch-action:manipulation}
+button:disabled{opacity:.45;cursor:default}
+button.main{background:var(--teal);color:#06251b;font-weight:600}
+button.text{background:none;color:var(--teal);padding:0 4px}
+button.danger{color:var(--rose)}
+:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+header{display:flex;align-items:center;gap:12px;padding:8px 16px}
+header h1{flex:1;min-width:0;margin:0;font-size:21px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding:0 16px 8px}
+.seg{display:flex;flex:1 1 auto;background:var(--panel);border-radius:8px;padding:2px}
+.seg button{flex:1;background:none;color:var(--dim);padding:0 12px;min-height:40px;white-space:nowrap}
+.seg button[aria-pressed=true]{background:var(--sel);color:var(--txt);font-weight:600}
+main{flex:1;padding:0 16px;width:100%;max-width:900px;margin:0 auto}
+#map{display:block;width:100%;border-radius:8px;background:var(--panel);touch-action:manipulation;cursor:crosshair}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;margin:10px 0 14px;font-size:14px;color:var(--dim)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;padding-bottom:16px}
+.tools button{font-size:15px}
+footer{position:sticky;bottom:0;background:var(--panel);border-top:1px solid var(--line);padding:12px 16px calc(12px + env(safe-area-inset-bottom))}
+footer>div{max-width:868px;margin:0 auto}
+#say{margin:0 0 10px;min-height:22px}
+#say.bad{color:var(--rose)}
+.row{display:flex;gap:8px}.row button{flex:1 1 auto;padding:0 10px}
+progress{width:100%;height:8px;accent-color:var(--teal);display:block;margin:4px 0 18px}
+dialog{width:min(560px,calc(100vw - 24px));max-height:90dvh;background:var(--panel);color:var(--txt);border:1px solid var(--line);border-radius:12px;padding:16px;overflow:auto}
+dialog::backdrop{background:rgba(0,0,0,.7)}
+dialog h2{margin:0 0 6px;font-size:21px;line-height:1.25}
+dialog p{margin:0 0 12px;color:var(--dim)}
+#nets{list-style:none;margin:0 0 12px;padding:0}
+#nets button{display:flex;width:100%;align-items:center;justify-content:space-between;gap:12px;background:none;border-bottom:1px solid var(--line);border-radius:0;padding:8px 12px;text-align:left}
+#nets b{font-weight:500;overflow-wrap:anywhere}#nets span{color:var(--dim);font-size:14px;white-space:nowrap}
+#nets .mine b{color:var(--teal)}
+#prev,#pic{display:block;max-width:100%;max-height:52dvh;margin:0 auto 12px;border-radius:6px}
+</style>
+</head>
+<body>
+<header><h1 id="ssid">WiFi map</h1><button class="text" id="bNet">Change</button></header>
+<div class="bar">
+ <div class="seg" id="floors" role="group" aria-label="Floor"></div>
+ <div class="seg" id="bands" role="group" aria-label="Band">
+  <button data-b="4" aria-pressed="true">2.4 GHz</button><button data-b="5" aria-pressed="false">5 GHz</button></div>
+</div>
+<main>
+ <canvas id="map" aria-label="Floor plan with signal readings"></canvas>
+ <div class="legend">
+  <span><i style="background:#3cbe6e"></i>Strong</span><span><i style="background:#ebcd46"></i>Good</span>
+  <span><i style="background:#f08c32"></i>Weak</span><span><i style="background:#d63a3e"></i>Very weak or none</span></div>
+ <div class="tools">
+  <button id="bPlan">Add floor plan</button><button id="bSave">Save as picture</button>
+  <button id="bUnplan" class="danger" hidden>Remove plan</button><button id="bClear" class="danger">Clear readings</button></div>
+ <input type="file" id="file" accept="image/*" hidden>
+</main>
+<footer><div>
+ <p id="say" role="status">Connecting to ZScan...</p>
+ <progress id="prog" max="100" value="0" hidden></progress>
+ <div class="row" id="rPin" hidden><button id="bCancel">Cancel</button><button class="main" id="bMeasure">Measure here</button></div>
+ <div class="row" id="rPt" hidden><button class="danger" id="bDel">Delete</button><button id="bDone">Done</button><button class="main" id="bRedo">Measure again</button></div>
+</div></footer>
+
+<dialog id="dNet"><h2>Which WiFi are you mapping?</h2><p id="netSay"></p><ul id="nets"></ul>
+ <div class="row"><button id="bNetX">Close</button><button id="bSweep">Scan again</button></div></dialog>
+<dialog id="dPlan"><h2>Use this floor plan?</h2><p id="planSay">Turn it so it reads the way you want.</p><canvas id="prev"></canvas>
+ <div class="row"><button id="bPlanX">Cancel</button><button id="bTurn">Turn</button><button class="main" id="bUse">Use it</button></div></dialog>
+<dialog id="dPic"><h2>Your map</h2><p>Press and hold the picture, then choose Save.</p><div id="picBox"></div>
+ <div class="row"><button id="bPicX">Close</button></div></dialog>
+
+<script>
+'use strict';
+const $=id=>document.getElementById(id), cv=$('map'), cx=cv.getContext('2d');
+let S=null, floor=0, five=false, pin=null, sel=0, note='', noteBad=false, pend=null, plans={}, lost=0, sending=false;
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+// The board's radio leaves for a moment while it measures, so a request may
+// stall or drop. Every request is safe to repeat; measurements carry a number
+// that makes a repeat harmless.
+async function call(url,opt={},tries=6,ms=6000){
+  for(let i=0;;i++){
+    const c=new AbortController(), t=setTimeout(()=>c.abort(),ms);
+    try{
+      const r=await fetch(url,{...opt,signal:c.signal,cache:'no-store'});
+      if(!r.ok){const e=new Error('refused');e.code=r.status;throw e}
+      return await r.json();
+    }catch(e){ if(e.code||i>=tries-1)throw e; await sleep(400+300*i) }
+    finally{clearTimeout(t)}
+  }
+}
+const post=(url,body,tries,ms)=>call(url,{method:'POST',headers:{'X-ZScan':'1','Content-Type':'application/octet-stream'},body:body||'x'},tries,ms);
+
+// ---- the same colours and estimate as the C5's screen (zs_wifimap.h)
+const ST=[[-90,[214,58,62]],[-78,[240,140,50]],[-67,[235,205,70]],[-55,[60,190,110]]];
+function colour(v){
+  if(v<=ST[0][0])return ST[0][1];
+  for(let i=1;i<4;i++)if(v<ST[i][0]){const t=(v-ST[i-1][0])/(ST[i][0]-ST[i-1][0]);return ST[i-1][1].map((a,k)=>Math.round(a+(ST[i][1][k]-a)*t))}
+  return ST[3][1];
+}
+const val=p=>{const r=five?p[5]:p[4];return r===0?-95:r};
+const word=r=>r===0?'no signal':r>=-60?'strong':r>=-70?'good':r>=-80?'weak':'very weak';
+const mine=()=>S?S.pts.filter(p=>p[1]===floor):[];
+
+function heat(w,h){
+  const n=110, m=Math.max(1,Math.round(n*h/w)), c=document.createElement('canvas'); c.width=n;c.height=m;
+  const x=c.getContext('2d'), im=x.createImageData(n,m), P=mine(), asp=h/w;
+  for(let j=0;j<m;j++)for(let i=0;i<n;i++){
+    let s=0,q=0,near=1e9;
+    for(const p of P){
+      const dx=p[2]/1e4-(i+.5)/n, dy=(p[3]/1e4-(j+.5)/m)*asp, d=dx*dx+dy*dy, k=1/(d+.0004);
+      s+=k*val(p);q+=k;if(d<near)near=d;
+    }
+    if(!q)continue;
+    near=Math.sqrt(near);
+    const a=near<.12?1:near>.22?0:(.22-near)/.1, o=(j*n+i)*4, k=colour(s/q);
+    im.data[o]=k[0];im.data[o+1]=k[1];im.data[o+2]=k[2];im.data[o+3]=a*140;
+  }
+  x.putImageData(im,0,0); return c;
+}
+function dot(x,w,h,px,py,u,p,ring){
+  const X=px/1e4*w,Y=py/1e4*h;
+  x.beginPath();x.arc(X,Y,u*(ring?1.35:1.12),0,7);x.fillStyle=ring?'#fff':'#0b0d10';x.fill();
+  x.beginPath();x.arc(X,Y,u,0,7);x.fillStyle='rgb('+colour(val(p)).join()+')';x.fill();
+  const r=five?p[5]:p[4];
+  x.fillStyle='#0b0d10';x.font='600 '+u*.95+'px system-ui,sans-serif';x.textAlign='center';x.textBaseline='middle';
+  x.fillText(r===0?'X':String(-r),X,Y+u*.05);
+}
+function paint(x,w,h,u,marks){
+  const pl=plans[floor], f=S.floors[floor];
+  if(f.plan&&pl&&pl.img){x.fillStyle='#fff';x.fillRect(0,0,w,h);x.drawImage(pl.img,0,0,w,h)}
+  else{
+    x.fillStyle='#16191e';x.fillRect(0,0,w,h);x.strokeStyle='#2a3038';x.lineWidth=Math.max(1,w/900);x.beginPath();
+    for(let i=1;i<16;i++){x.moveTo(i*w/16,0);x.lineTo(i*w/16,h)}
+    for(let i=1;i<9;i++){x.moveTo(0,i*h/9);x.lineTo(w,i*h/9)}
+    x.stroke();
+  }
+  x.imageSmoothingEnabled=true;x.drawImage(heat(w,h),0,0,w,h);
+  for(const p of mine())if(p[0]!==sel)dot(x,w,h,p[2],p[3],u,p,false);
+  if(!marks)return;
+  const s=mine().find(p=>p[0]===sel); if(s)dot(x,w,h,s[2],s[3],u,s,true);
+  const at=pend&&pend.f===floor?pend:pin;
+  if(at){const X=at.x/1e4*w,Y=at.y/1e4*h;x.lineWidth=u*.28;
+    for(const [c,g] of [['#0b0d10',u*.5],['#5dcaa5',u*.26]]){x.strokeStyle=c;x.lineWidth=g;x.beginPath();x.arc(X,Y,u*.95,0,7);
+      x.moveTo(X-u*1.6,Y);x.lineTo(X-u*.4,Y);x.moveTo(X+u*.4,Y);x.lineTo(X+u*1.6,Y);x.moveTo(X,Y-u*1.6);x.lineTo(X,Y-u*.4);x.moveTo(X,Y+u*.4);x.lineTo(X,Y+u*1.6);x.stroke()}}
+}
+function draw(){
+  if(!S)return;
+  const f=S.floors[floor], w=cv.clientWidth, h=Math.round(w*f.h/f.w), d=Math.min(3,devicePixelRatio||1);
+  if(!w)return;
+  if(cv.width!==Math.round(w*d)||cv.height!==Math.round(h*d)){cv.width=Math.round(w*d);cv.height=Math.round(h*d);cv.style.height=h+'px'}
+  paint(cx,cv.width,cv.height,13*d,true);
+}
+
+function show(){
+  if(!S)return;
+  $('ssid').textContent=S.ssid||'WiFi map'; $('bNet').textContent=S.ssid?'Change':'Pick WiFi';
+  [...$('floors').children].forEach((b,i)=>b.setAttribute('aria-pressed',i===floor));
+  [...$('bands').children].forEach(b=>b.setAttribute('aria-pressed',(b.dataset.b==='5')===five));
+  const f=S.floors[floor], busy=S.job===2||!!pend, p=mine().find(p=>p[0]===sel);
+  $('bPlan').textContent=f.plan?'Change floor plan':'Add floor plan'; $('bUnplan').hidden=!f.plan;
+  $('bPlan').disabled=$('bUnplan').disabled=$('bClear').disabled=$('bNet').disabled=busy||sending;
+  if(!mine().length)$('bClear').disabled=true;
+  $('prog').hidden=!busy; if(busy)$('prog').value=S.job===2?S.prog:2;
+  $('rPin').hidden=busy||!pin; $('rPt').hidden=busy||!p;
+  let t=note,bad=noteBad;
+  if(lost>2){t='Lost the board. Stay on the ZScan-Map WiFi; trying again...';bad=true}
+  else if(busy){t='Measuring. Stand still for a few seconds.';bad=false}
+  else if(t){}
+  else if(S.err){t=S.err;bad=true}
+  else if(p)t='2.4 GHz '+(p[4]||'none')+', 5 GHz '+(p[5]||'none')+' dBm: '+word(five?p[5]:p[4])+' on '+(five?'5':'2.4')+' GHz';
+  else if(!S.ssid)t='First, pick the WiFi you want to map.';
+  else if(pin)t='Is this where you are standing?';
+  else if(!mine().length&&!f.plan)t='Add your floor plan, or use the grid. Then tap where you are standing.';
+  else t='Tap where you are standing.';
+  if($('say').textContent!==t)$('say').textContent=t; $('say').className=bad?'bad':'';
+}
+function say(t,bad){note=t;noteBad=!!bad;show()}
+function refresh(){show();draw()}
+
+function loadPlans(){
+  S.floors.forEach((f,i)=>{
+    if(!f.plan){delete plans[i];return}
+    if(plans[i]&&plans[i].rev===f.rev)return;
+    const o=plans[i]={rev:f.rev,img:null}, im=new Image(); let n=0;
+    im.onload=()=>{o.img=im;draw()};
+    im.onerror=()=>{if(plans[i]===o&&n++<6)setTimeout(()=>{im.src='/plan?f='+i+'&r='+f.rev+'&n='+n},900*n)};
+    im.src='/plan?f='+i+'&r='+f.rev;
+  });
+}
+let last='';
+async function poll(){
+  try{
+    const s=await call('/api/state',{},1,4000); lost=0;
+    S=s;
+    if(pend&&s.job!==2&&!pend.sending){pend=null;sel=0;if(s.err)say(s.err,true)}
+    if(sel&&!s.pts.some(p=>p[0]===sel))sel=0;
+    const k=JSON.stringify([s.rev,s.job]); loadPlans();
+    if(k!==last){last=k;draw()}
+    if($('dNet').open)nets();
+    show();
+  }catch(e){lost++;show()}
+}
+(async()=>{for(;;){if(!sending)await poll();await sleep(S&&S.job||pend?500:1500)}})();
+
+for(let i=0;i<3;i++){const b=document.createElement('button');b.textContent='Floor '+(i+1);b.onclick=()=>{floor=i;pin=null;sel=0;note='';refresh()};$('floors').append(b)}
+$('bands').onclick=e=>{const b=e.target.dataset.b;if(b){five=b==='5';refresh()}};
+addEventListener('resize',draw);
+
+cv.onclick=e=>{
+  if(!S||S.job===2||pend||sending)return;
+  note='';
+  if(!S.ssid){openNets();return}
+  const r=cv.getBoundingClientRect(), x=(e.clientX-r.left)/r.width*1e4, y=(e.clientY-r.top)/r.height*1e4;
+  let hit=0,near=22;
+  for(const p of mine()){const d=Math.hypot((p[2]-x)/1e4*r.width,(p[3]-y)/1e4*r.height);if(d<near){near=d;hit=p[0]}}
+  if(hit){sel=hit;pin=null}
+  else{sel=0;pin={x:Math.min(1e4,Math.max(0,Math.round(x))),y:Math.min(1e4,Math.max(0,Math.round(y)))}}
+  refresh();
+};
+async function measure(at,id){
+  pend={f:floor,x:at.x,y:at.y,sending:true};pin=null;note='';refresh();
+  const t=1+Math.floor(Math.random()*4e9);
+  try{await post('/api/measure?f='+floor+'&x='+at.x+'&y='+at.y+'&t='+t+(id?'&id='+id:''));S.job=2;S.prog=0;pend.sending=false}
+  catch(e){pend=null;say(e.code===409?(S.err||'The board is busy. Try again.'):'That did not reach the board. Try again.',true)}
+  refresh();
+}
+$('bMeasure').onclick=()=>pin&&measure(pin);
+$('bCancel').onclick=()=>{pin=null;refresh()};
+$('bDone').onclick=()=>{sel=0;refresh()};
+$('bRedo').onclick=()=>{const p=mine().find(p=>p[0]===sel);if(p)measure({x:p[2],y:p[3]},p[0])};
+async function act(url){try{await post(url);note=''}catch(e){say('That did not reach the board. Try again.',true)}await poll()}
+$('bDel').onclick=()=>{const id=sel;sel=0;act('/api/del?id='+id)};
+$('bClear').onclick=()=>{if(confirm('Delete all '+mine().length+' readings on floor '+(floor+1)+'?'))act('/api/clear?f='+floor)};
+$('bUnplan').onclick=()=>{if(confirm('Remove the floor plan picture? Your readings stay.'))act('/api/plandel?f='+floor)};
+
+// ---- picking the network
+async function nets(){
+  let r;try{r=await call('/api/nets',{},2,4000)}catch(e){return}
+  const going=S&&S.job===1; $('bSweep').disabled=going;
+  $('netSay').textContent=going?'Listening... '+S.prog+'%':r.nets.length?'Signal here, in dBm. Closer to zero is stronger.':'No networks heard. Try scanning again.';
+  $('nets').replaceChildren(...r.nets.map(n=>{
+    const li=document.createElement('li'),b=document.createElement('button'),a=document.createElement('b'),s=document.createElement('span');
+    a.textContent=n[0];s.textContent='2.4: '+(n[1]||'none')+'  5: '+(n[2]||'none');b.append(a,s);b.disabled=going;
+    if(S&&n[0]===S.ssid)li.className='mine';
+    b.onclick=async()=>{
+      if(S.ssid&&n[0]!==S.ssid&&S.pts.length&&!confirm('Mapping another network deletes your '+S.pts.length+' readings. Go on?'))return;
+      $('dNet').close();pin=null;sel=0;await act('/api/net?ssid='+encodeURIComponent(n[0]));
+    };
+    li.append(b);return li}));
+}
+function openNets(){$('netSay').textContent='Loading...';$('dNet').showModal();nets()}
+$('bNet').onclick=openNets; $('bNetX').onclick=()=>$('dNet').close();
+$('bSweep').onclick=async()=>{await act('/api/sweep');nets()};
+
+// ---- the floor plan: shrunk here, so the board only ever stores a small one
+let pic=null,turn=0;
+function render(max){
+  const q=turn%2, w=q?pic.height:pic.width, h=q?pic.width:pic.height, k=Math.min(1,max/Math.max(w,h)), c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(w*k));c.height=Math.max(1,Math.round(h*k));
+  const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
+  x.translate(c.width/2,c.height/2);x.rotate(turn*Math.PI/2);x.scale(k,k);x.drawImage(pic,-pic.width/2,-pic.height/2);
+  return c;
+}
+function preview(){const c=render(900),p=$('prev');p.width=c.width;p.height=c.height;p.getContext('2d').drawImage(c,0,0)}
+$('bPlan').onclick=()=>$('file').click();
+$('file').onchange=()=>{
+  const f=$('file').files[0];$('file').value='';if(!f)return;
+  const u=URL.createObjectURL(f),im=new Image();
+  im.onload=()=>{pic=im;turn=0;preview();URL.revokeObjectURL(u);$('planSay').textContent='Turn it so it reads the way you want.';$('dPlan').showModal()};
+  im.onerror=()=>{URL.revokeObjectURL(u);say('That file did not open as a picture.',true)};
+  im.src=u;
+};
+$('bTurn').onclick=()=>{turn=(turn+1)%4;preview()};
+$('bPlanX').onclick=()=>{$('dPlan').close();pic=null};
+$('bUse').onclick=async()=>{
+  if(mine().length&&!confirm('Your '+mine().length+' readings keep their place on the new picture. If it is a different plan, clear them first. Go on?'))return;
+  const f=floor;sending=true;show();['bUse','bTurn','bPlanX'].forEach(i=>$(i).disabled=true);$('planSay').textContent='Sending to ZScan...';
+  try{
+    const c=render(1600);
+    let blob,q=.82;do{blob=await new Promise(r=>c.toBlob(r,'image/jpeg',q));q-=.15}while(blob&&blob.size>650000&&q>.2);
+    if(!blob)throw new Error('encode');
+    const r=await post('/plan?f='+f+'&w='+c.width+'&h='+c.height,blob,3,40000);
+    // A small grey copy for the C5's own screen, darkest detail kept.
+    const t=document.createElement('canvas');t.width=r.tw;t.height=r.th;
+    const x=t.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(c,0,0,r.tw,r.th);
+    const d=x.getImageData(0,0,r.tw,r.th).data,g=new Uint8Array(r.tw*r.th);
+    for(let i=0;i<g.length;i++)g[i]=Math.round(d[i*4]*.3+d[i*4+1]*.59+d[i*4+2]*.11);
+    await post('/thumb?f='+f,new Blob([g]),3,20000);
+    note='';$('dPlan').close();pic=null;
+  }catch(e){$('planSay').textContent=e.code===507?'The board could not store it. Try a smaller picture.':'It did not arrive. Check you are on ZScan-Map and try again.'}
+  sending=false;['bUse','bTurn','bPlanX'].forEach(i=>$(i).disabled=false);await poll();
+};
+$('dPlan').oncancel=e=>{if(sending)e.preventDefault()};
+
+// ---- the finished map as one picture, with its title and legend
+$('bSave').onclick=()=>{
+  if(!S)return;
+  const f=S.floors[floor],w=1400,h=Math.round(w*f.h/f.w),c=document.createElement('canvas');c.width=w;c.height=h+130;
+  const x=c.getContext('2d');x.fillStyle='#0b0d10';x.fillRect(0,0,w,h+130);
+  x.save();x.translate(0,70);x.beginPath();x.rect(0,0,w,h);x.clip();paint(x,w,h,24,false);
+  const s=mine().find(p=>p[0]===sel);if(s)dot(x,w,h,s[2],s[3],24,s,false);x.restore();
+  x.textBaseline='middle';x.textAlign='left';x.fillStyle='#e6e8eb';x.font='600 32px system-ui,sans-serif';
+  x.fillText((S.ssid||'WiFi')+', '+(five?'5':'2.4')+' GHz, floor '+(floor+1),24,36,w-48);
+  x.font='24px system-ui,sans-serif';let X=24;
+  for(const [t,v] of [['Strong',-50],['Good',-67],['Weak',-78],['Very weak or none',-95]]){
+    x.fillStyle='rgb('+colour(v).join()+')';x.beginPath();x.arc(X+11,h+101,11,0,7);x.fill();x.fillStyle='#a4adb8';x.fillText(t,X+32,h+102);X+=x.measureText(t).width+70}
+  const im=new Image();im.id='pic';im.alt='The finished WiFi map';im.src=c.toDataURL('image/jpeg',.9);
+  $('picBox').replaceChildren(im);$('dPic').showModal();
+};
+$('bPicX').onclick=()=>$('dPic').close();
+</script>
+</body>
+</html>

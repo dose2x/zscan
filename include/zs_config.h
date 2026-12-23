@@ -30,6 +30,8 @@
 // One WS2812 status light, not three LED pins.
 #define ZS_LED_WS2812  27
 #define ZS_BL_PIN      25
+// The WiFi map needs this board's 5 GHz radio and its spare flash.
+#define ZS_WIFIMAP     1
 #else
 // ---- CYD (ESP32-2432S028R) hardware ----
 // Resistive XPT2046 touch on its own SPI bus.

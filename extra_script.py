@@ -2,7 +2,7 @@ Import("env")
 import os
 
 # ZScan version shown in Setup's footer.
-env.Append(BUILD_FLAGS=['-DFIRMWARE_VERSION=\\"1.0\\"'])
+env.Append(BUILD_FLAGS=['-DFIRMWARE_VERSION=\\"1.1\\"'])
 env.Append(BUILD_FLAGS=['-DSQW_ENV=\\"%s\\"' % env["PIOENV"]])
 # No try/catch anywhere; dropping unwind tables saves ~60 KB of flash.
 env.Append(BUILD_FLAGS=["-fno-exceptions", "-DCORE_DEBUG_LEVEL=0"])
@@ -67,5 +67,23 @@ def patch_tft_espi_for_c5(env):
 
 
 
+# The phone page (web/wifimap.html), gzipped into a header the firmware serves
+# as it is. Written only when it changed, so it does not force a rebuild.
+def pack_page(env):
+    import gzip
+
+    proj = env.subst("$PROJECT_DIR")
+    with open(os.path.join(proj, "web", "wifimap.html"), "rb") as f:
+        gz = gzip.compress(f.read().replace(b"\r\n", b"\n"), 9, mtime=0)
+    rows = [", ".join("%d" % b for b in gz[i:i + 24]) for i in range(0, len(gz), 24)]
+    text = ("// Made from web/wifimap.html by extra_script.py. Do not edit.\n#pragma once\n"
+            "#include <stdint.h>\nstatic const uint8_t ZS_PAGE_GZ[] = {\n%s\n};\n" % ",\n".join(rows))
+    out = os.path.join(proj, "include", "zs_page.h")
+    if not os.path.isfile(out) or open(out, encoding="utf-8").read() != text:
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+
 if env["PIOENV"] == "nm-cyd-c5":
+    pack_page(env)
     patch_tft_espi_for_c5(env)

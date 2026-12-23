@@ -3,5 +3,6 @@
 .vscode/
 
 # PC sim: built binary and rendered screenshots
+include/zs_page.h
 sim/zsim.exe
 sim/out/

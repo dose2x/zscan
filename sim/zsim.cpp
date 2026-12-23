@@ -62,6 +62,9 @@ bool IgnoreList::add(const uint8_t* m, DetectionType t) {
     return true;
 }
 
+extern void simMapClients(int c);
+extern bool simMapActive();
+
 // ---- harness ----------------------------------------------------------
 TFT_eSPI        tft;
 DetectionEngine engine;
@@ -230,7 +233,7 @@ int main(int argc, char** argv) {
     // A bouncy press on Clear log: down, 10 ms up, down again. Must NOT clear.
     tap(280, 225); step(500);
     SimTouch::rawX = (uint16_t)(200 + 160 * 3600 / 320);
-    SimTouch::rawY = (uint16_t)(200 + (24 + 5 * 19 + 9) * 3600 / 240);
+    SimTouch::rawY = (uint16_t)(200 + (24 + 6 * 17 + 8) * 3600 / 240);
     SimTouch::down = true;  step(20);
     SimTouch::down = false; step(10);
     SimTouch::down = true;  step(20);
@@ -261,7 +264,7 @@ int main(int argc, char** argv) {
 
     // Setup > Ignored devices: the list, then one tap takes it back.
     tap(280, 225); step(500);
-    tap(160, 24 + 6 * 19 + 9); step(500);
+    tap(160, 24 + 7 * 17 + 8); step(500);
     shot("12_ignored_list");
     tap(160, 24 + 14); step(500);
     printf("after tapping the row: %u ignored (want 0)\n", IgnoreList::count());
@@ -332,5 +335,48 @@ int main(int argc, char** argv) {
     tap(53, 225); step(600);                      // Dismiss it
     for (int i = 0; i < 60; i++) step(100);       // the next FOLLOWING check
     shot("26_following_not_lost");
+    tap(53, 225); step(400);
+
+    // ---- the WiFi map
+    tap(280, 225); step(500);                     // Setup, whose first row it is
+    shot("30_setup_with_map");
+    tap(160, 24 + 8); step(300);
+    shot("31_map_nets_listening");
+    step(1000); step(500);
+    shot("32_map_nets");
+    tap(100, 24 + 14); step(500);
+    shot("33_map_empty");
+    static const int spots[][2] = { { 80, 80 }, { 160, 60 }, { 250, 90 }, { 290, 170 }, { 60, 170 }, { 170, 150 } };
+    for (auto& s : spots) {
+        tap(s[0], s[1]); step(400);
+        if (&s == &spots[1]) shot("34_map_measuring");
+        step(700); step(500);
+    }
+    shot("35_map_24");
+    // A new catch while mapping must wait, not cover the map.
+    engine.postBle(mk(17, DetectionType::FLOCK, -50, -60, "Flock Safety", nullptr, Confidence::HIGH_CONF, 0));
+    step(); step();
+    tap(120, 225); step(500);
+    shot("36_map_5");
+    tap(80, 80); step(500);
+    shot("37_map_picked");
+    tap(160, 225); step(500);                     // Delete
+    shot("38_map_deleted");
+    tap(200, 225); step(300); tap(200, 225); step(500);
+    tap(130, 70); step(700); step(700); tap(180, 150); step(700); step(700);
+    shot("39_map_plan");
+    tap(280, 225); step(500);
+    shot("40_map_phone_join");
+    simMapClients(1); step(500);
+    shot("41_map_phone_open");
+    tap(80, 225); step(300);
+    printf("map keeps the radio while open: %s\n", simMapActive() ? "yes" : "NO");
+    tap(290, 11); step(500);                      // change network: asks first
+    tap(100, 24 + 28 + 14); step(500);
+    shot("42_map_change_asks");
+    tap(40, 11); step(); step();                  // Home, by the corner
+    printf("detection resumes on leaving: %s\n", simMapActive() ? "NO" : "yes");
+    step(100);
+    shot("43_waiting_alert_after_map");
     return 0;
 }
